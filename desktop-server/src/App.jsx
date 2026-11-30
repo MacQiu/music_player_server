@@ -68,11 +68,36 @@ export default function App() {
     try { await ping(); setOnline(true); } catch { setOnline(false); }
   }, []);
 
+  const refreshAll = useCallback(() => {
+    refreshSongs();
+    refreshAnalytics();
+    refreshPlaylists();
+    refreshArtists();
+  }, [refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists]);
+
   useEffect(() => {
-    checkOnline(); refreshSongs(); refreshAnalytics(); refreshPlaylists(); refreshArtists();
-    const id = setInterval(checkOnline, 15000);
-    return () => clearInterval(id);
-  }, [checkOnline, refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists]);
+    checkOnline();
+    refreshAll();
+    const pingId = setInterval(checkOnline, 15000);
+    const refreshId = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshAll();
+    }, 30000);
+    const onFocus = () => {
+      checkOnline();
+      refreshAll();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') onFocus();
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      clearInterval(pingId);
+      clearInterval(refreshId);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [checkOnline, refreshAll]);
 
   // ---- Audio controller ----
 

@@ -1,14 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { getWrappedStatus } from '../api/client';
 
 export default function WrappedSyncBanner() {
   const [message, setMessage] = useState<string | null>(null);
 
-  useEffect(() => {
+  const check = useCallback(() => {
     getWrappedStatus()
       .then(d => setMessage(d?.should_notify ? d.message : null))
       .catch(() => setMessage(null));
   }, []);
+
+  useEffect(() => {
+    check();
+    window.addEventListener('spectrum-synced', check);
+    return () => window.removeEventListener('spectrum-synced', check);
+  }, [check]);
 
   if (!message) return null;
   return (

@@ -1,9 +1,18 @@
+import fs from 'fs';
+import path from 'path';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import { VitePWA } from 'vite-plugin-pwa';
 
 // GitHub Pages serves project sites from /<repo-name>/.
 const base = process.env.PWA_BASE ?? '/music_player_server/';
+
+// Use the shared mkcert certs for local HTTPS dev so iPhone camera/PWA APIs work over LAN.
+const certPath = path.resolve(__dirname, '..', 'certs', 'cert.pem');
+const keyPath = path.resolve(__dirname, '..', 'certs', 'key.pem');
+const httpsConfig = fs.existsSync(certPath) && fs.existsSync(keyPath)
+  ? { cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) }
+  : undefined;
 
 export default defineConfig({
   base,
@@ -40,5 +49,5 @@ export default defineConfig({
       devOptions: { enabled: true },
     }),
   ],
-  server: { port: 5173 },
+  server: { port: 5173, https: httpsConfig },
 });

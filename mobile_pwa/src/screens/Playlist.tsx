@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, type CSSProperties } from 'react';
 import {
   IoChevronBack, IoAddCircleOutline, IoPencilOutline, IoCheckmarkCircle, IoTrashOutline, IoPlay,
-  IoSearch, IoAdd, IoReorderThree, IoEllipsisHorizontal, IoCheckmark, IoList, IoArrowUp, IoArrowDown,
+  IoSearch, IoAdd, IoReorderThree, IoEllipsisHorizontal, IoCheckmark, IoList, IoDownload,
   IoMusicalNotes,
 } from 'react-icons/io5';
 import {
@@ -12,6 +12,7 @@ import { CSS } from '@dnd-kit/utilities';
 import CoverImage from '../components/CoverImage';
 import SelectionBar, { type SelectionAction } from '../components/SelectionBar';
 import Sheet, { SheetItem, SheetDivider } from '../components/Sheet';
+import AddToPlaylistOverlay from '../components/AddToPlaylistOverlay';
 import { useData } from '../contexts/DataContext';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useNav } from '../navigation/Navigator';
@@ -99,7 +100,9 @@ export default function PlaylistScreen({ id }: { id: string }) {
   const [editingName, setEditingName] = useState(false);
   const [nameValue, setNameValue] = useState('');
   const [menuSong, setMenuSong] = useState<Song | null>(null);
-  const [menuIndex, setMenuIndex] = useState(-1);
+  const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [showPlaylistPicker, setShowPlaylistPicker] = useState(false);
   const [editMode, setEditMode] = useState(false);
@@ -228,12 +231,21 @@ export default function PlaylistScreen({ id }: { id: string }) {
     refreshPlaylists();
   };
 
-  const handleDelete = async () => {
+  const handleDelete = () => {
     if (!requireOnline()) return;
-    if (!confirm(`Delete "${playlist?.name}"?`)) return;
-    await deletePlaylist(id).catch(() => {});
-    refreshPlaylists();
-    back();
+    setConfirmDelete(true);
+  };
+
+  const confirmDeletePlaylist = async () => {
+    setDeleting(true);
+    try {
+      await deletePlaylist(id).catch(() => {});
+      refreshPlaylists();
+      setConfirmDelete(false);
+      back();
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const handlePlayAll = () => {
@@ -359,7 +371,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
                   ? () => multiSelect.toggleSelection(song.id)
                   : () => playSong(song, plSongs)}
                 onLongPress={!isWrapped && !multiSelect.selectionMode ? () => multiSelect.enterSelectionMode(song.id) : undefined}
-                onMenu={() => { setMenuSong(song); setMenuIndex(idx); }} />
+                onMenu={() => setMenuSong(song)} />
             ))
           )}
           {plSongs.length === 0 && <div className="muted center" style={{ marginTop: 20 }}>No songs in this playlist</div>}
@@ -397,19 +409,76 @@ export default function PlaylistScreen({ id }: { id: string }) {
         <SheetItem icon={<IoList size={20} />} label="Add to Queue" onClick={() => {
           if (menuSong) { addToQueue(menuSong); setMenuSong(null); }
         }} />
-        <SheetDivider />
-        <SheetItem icon={<IoArrowUp size={20} />} label="Move Up" disabled={menuIndex <= 0}
-          onClick={() => handleMoveSong(menuIndex, menuIndex - 1)} />
-        <SheetItem icon={<IoArrowDown size={20} />} label="Move Down" disabled={menuIndex >= plSongs.length - 1}
-          onClick={() => handleMoveSong(menuIndex, menuIndex + 1)} />
+        <SheetItem icon={<IoMusicalNotes size={20} />} label="Add to Playlist" onClick={() => {
+          const s = menuSong;
+          setMenuSong(null);
+          if (s) setPlaylistSong(s);
+        }} />
+        {menuSong && !menuSong.is_blank && (
+          menuSong.downloaded ? (
+            <SheetItem icon={<IoTrashOutline size={20} />} label="Delete Local Download" color={Colors.danger} onClick={() => {
+              const s = menuSong;
+              setMenuSong(null);
+              removeDownloads([s]);
+            }} />
+          ) : (
+            <SheetItem icon={<IoDownload size={20} />} label="Download" onClick={() => {
+              const s = menuSong;
+              setMenuSong(null);
+              downloadSongs([s]);
+            }} />
+          )
+        )}
         <SheetDivider />
         <SheetItem icon={<IoTrashOutline size={20} />} label="Remove from Playlist" color={Colors.danger} onClick={() => {
           const s = menuSong;
           setMenuSong(null);
-          if (s && confirm(`Remove "${s.title}" from this playlist?`)) handleRemoveSong(s.id);
+          if (s) handleRemoveSong(s.id);
         }} />
         <SheetDivider />
         <SheetItem label="Cancel" color={Colors.textMuted} onClick={() => setMenuSong(null)} />
+      </Sheet>
+
+      <AddToPlaylistOverlay
+        song={playlistSong}
+        onClose={() => setPlaylistSong(null)}
+        onChanged={fetchPlaylist}
+      />
+
+      <Sheet open={confirmDelete} onClose={() => !deleting && setConfirmDelete(false)} title={`Delete "${playlist?.name}"?`}>
+        <div style={{ color: Colors.textMuted, fontSize: 14, textAlign: 'center', marginBottom: 18 }}>
+          This playlist will be permanently deleted. Your songs will stay in your library.
+        </div>
+        <div style={{ display: 'flex', gap: 10 }}>
+          <button
+            type="button"
+            className="btn-soft"
+            style={{ flex: 1, justifyContent: 'center', padding: '12px 16px', borderRadius: 999 }}
+            disabled={deleting}
+            onClick={() => setConfirmDelete(false)}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={deleting}
+            onClick={confirmDeletePlaylist}
+            style={{
+              flex: 1,
+              background: Colors.danger,
+              color: '#fff',
+              border: 'none',
+              borderRadius: 999,
+              padding: '12px 16px',
+              fontSize: 15,
+              fontWeight: 700,
+              cursor: 'pointer',
+              opacity: deleting ? 0.6 : 1,
+            }}
+          >
+            {deleting ? 'Deleting...' : 'Delete'}
+          </button>
+        </div>
       </Sheet>
     </>
   );

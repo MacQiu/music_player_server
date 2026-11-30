@@ -10,7 +10,8 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "electron:dev": "concurrently -k \"npm run dev\" \"wait-on http://localhost:3000 && electron .\"",
-    "electron:build": "vite build && electron-builder"
+    "build:server": "node scripts/build-server.js",
+    "electron:build": "npm run build:server && vite build && electron-builder"
   },
   "dependencies": {
     "@ant-design/icons": "^6.2.2",
@@ -44,7 +45,17 @@
     },
     "files": [
       "dist/**/*",
-      "electron/**/*"
+      "electron/**/*",
+      "build/icon.png"
+    ],
+    "extraResources": [
+      {
+        "from": "server-dist",
+        "to": "server",
+        "filter": [
+          "**/*"
+        ]
+      }
     ],
     "mac": {
       "icon": "build/icon.icns",
@@ -53,6 +64,13 @@
     "win": {
       "icon": "build/icon.ico",
       "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": true,
+      "deleteAppDataOnUninstall": true,
+      "include": "build/installer.nsh"
     },
     "linux": {
       "icon": "build/icon.png",

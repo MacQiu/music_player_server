@@ -8,6 +8,7 @@ export default function PlaylistView({
   playlistId, onBack, songs, playlists = [], playSong, addToQueue,
   manualQueue, removeFromQueue,
   currentSong, refreshPlaylists, refreshSongs, imgVersion, bumpImgVersion,
+  devMode = false,
 }) {
   const [playlist, setPlaylist] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -285,7 +286,7 @@ export default function PlaylistView({
             index={idx}
             isActive={currentSong?.id === song.id}
             onPlay={() => playSong(song, playlist.songs)}
-            onDoubleClick={() => playSong(song, playlist.songs)}
+            onClick={() => playSong(song, playlist.songs)}
             onContextMenu={(e) => handleContext(e, song)}
             showArtist={!isWrapped}
             showAlbum={!isWrapped}
@@ -331,6 +332,7 @@ export default function PlaylistView({
         onAddAudio={(songId) => { setContextMenu(null); openPicker(songId); }}
         playlists={playlists}
         onAddToPlaylist={handleAddToPlaylist}
+        devMode={devMode}
       />
     </div>
   );

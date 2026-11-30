@@ -1,35 +1,32 @@
 import { useEffect, useRef, useState } from 'react';
-import { ping, getSongs, syncLogs, exportLibrary, importLibrary, getWrappedStatus } from '../api/client';
+import { QRCode } from 'antd';
+import { getSongs, exportLibrary, importLibrary, getWrappedStatus, getPairingInfo } from '../api/client';
 
-export default function ServerModal({ onClose, online, onRefreshSongs, onRefreshAnalytics }) {
-  const [serverStatus, setServerStatus] = useState(null);
-  const [syncStatus, setSyncStatus] = useState(null);
-  const [fetchStatus, setFetchStatus] = useState(null);
+export default function ServerModal({ onClose, online, devMode = false, onRefreshSongs, onRefreshAnalytics }) {
   const [transferStatus, setTransferStatus] = useState(null);
   const [wrappedNote, setWrappedNote] = useState(null);
+  const [showQr, setShowQr] = useState(false);
+  const [qrTarget, setQrTarget] = useState('github');
+  const [pairingInfo, setPairingInfo] = useState(null);
+  const [pairingErr, setPairingErr] = useState(null);
   const importRef = useRef(null);
 
   useEffect(() => {
     getWrappedStatus().then(d => setWrappedNote(d.should_notify ? d.message : null)).catch(() => {});
   }, []);
 
-  const handlePing = async () => {
-    try {
-      const d = await ping();
-      setServerStatus({ ok: true, msg: `OK — ${d.time}` });
-    } catch (err) {
-      setServerStatus({ ok: false, msg: err.message });
+  const handleToggleQr = async () => {
+    if (showQr) {
+      setShowQr(false);
+      return;
     }
-  };
-
-  const handleSync = async () => {
-    setSyncStatus({ ok: true, msg: 'Syncing...' });
+    setShowQr(true);
+    setPairingErr(null);
     try {
-      const res = await syncLogs([]);
-      setSyncStatus({ ok: true, msg: `Inserted: ${res.inserted}, Skipped: ${res.skipped}` });
-      onRefreshAnalytics();
+      const info = await getPairingInfo();
+      setPairingInfo(info);
     } catch (err) {
-      setSyncStatus({ ok: false, msg: err.message });
+      setPairingErr(err.message);
     }
   };
 
@@ -60,22 +57,11 @@ export default function ServerModal({ onClose, online, onRefreshSongs, onRefresh
     }
   };
 
-  const handleFetch = async () => {
-    setFetchStatus({ ok: true, msg: 'Fetching...' });
-    try {
-      const data = await getSongs();
-      onRefreshSongs(data);
-      setFetchStatus({ ok: true, msg: `Fetched ${data.length} song(s)` });
-    } catch (err) {
-      setFetchStatus({ ok: false, msg: err.message });
-    }
-  };
-
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal__header">
-          <h3>Server Controls</h3>
+          <h3>Settings</h3>
           <button className="modal__close" onClick={onClose}>&times;</button>
         </div>
         <div className="modal__body">
@@ -92,18 +78,64 @@ export default function ServerModal({ onClose, online, onRefreshSongs, onRefresh
           )}
 
           <div className="btn-group" style={{ marginTop: '1rem' }}>
-            <button className="btn" onClick={handlePing}>Check Server</button>
-            <button className="btn" onClick={handleSync}>Trigger Sync</button>
-            <button className="btn" onClick={handleFetch}>Fetch Songs</button>
-            <button className="btn" onClick={onRefreshAnalytics}>Refresh Analytics</button>
+            <button className="btn" onClick={handleToggleQr}>
+              {showQr ? 'Hide Pairing QR' : 'Pair Phone (QR)'}
+            </button>
             <button className="btn" onClick={handleExport}>Export Library</button>
             <button className="btn" onClick={() => importRef.current?.click()}>Import Library</button>
             <input ref={importRef} type="file" accept=".zip,application/zip" style={{ display: 'none' }} onChange={handleImportPick} />
           </div>
 
-          {serverStatus && <p className={serverStatus.ok ? 'msg msg--ok' : 'msg msg--err'}>{serverStatus.msg}</p>}
-          {syncStatus && <p className={syncStatus.ok ? 'msg msg--ok' : 'msg msg--err'}>{syncStatus.msg}</p>}
-          {fetchStatus && <p className={fetchStatus.ok ? 'msg msg--ok' : 'msg msg--err'}>{fetchStatus.msg}</p>}
+          {showQr && (
+            <div style={{
+              marginTop: '1rem',
+              padding: '1rem',
+              borderRadius: 10,
+              background: 'rgba(255,255,255,0.05)',
+              display: 'flex',
+              flexDirection: 'column',
+              alignItems: 'center',
+              gap: '0.6rem',
+              textAlign: 'center',
+            }}>
+              {pairingErr ? (
+                <p className="msg msg--err">{pairingErr}</p>
+              ) : pairingInfo ? (
+                <>
+                  {devMode && (
+                    <div style={{ display: 'flex', gap: '0.4rem' }}>
+                      <button
+                        className="btn"
+                        onClick={() => setQrTarget('github')}
+                        style={{ opacity: qrTarget === 'github' ? 1 : 0.5, padding: '0.25rem 0.65rem', fontSize: '0.78rem' }}
+                      >
+                        GitHub Pages
+                      </button>
+                      <button
+                        className="btn"
+                        onClick={() => setQrTarget('local')}
+                        style={{ opacity: qrTarget === 'local' ? 1 : 0.5, padding: '0.25rem 0.65rem', fontSize: '0.78rem' }}
+                      >
+                        Local Dev (:5173)
+                      </button>
+                    </div>
+                  )}
+                  <div style={{ background: '#fff', padding: 10, borderRadius: 8 }}>
+                    <QRCode
+                      value={devMode && qrTarget === 'local' ? pairingInfo.local_pairing_url : pairingInfo.pairing_url}
+                      size={200}
+                      bordered={false}
+                      color="#000000"
+                      bgColor="#ffffff"
+                    />
+                  </div>
+                </>
+              ) : (
+                <div style={{ fontSize: '0.85rem', opacity: 0.7 }}>Generating QR code...</div>
+              )}
+            </div>
+          )}
+
           {transferStatus && <p className={transferStatus.ok ? 'msg msg--ok' : 'msg msg--err'}>{transferStatus.msg}</p>}
         </div>
       </div>

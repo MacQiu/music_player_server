@@ -12,13 +12,16 @@ Listens on http://0.0.0.0:5000
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import hmac
 import io
 import json
 import logging
 import os
 import random
 import re
+import socket
 import sqlite3
 import time
 import zipfile
@@ -36,7 +39,9 @@ import utils
 import shutil
 
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BASE_DIR = os.path.abspath(
+    os.environ.get("SPECTRUM_DATA_DIR") or os.path.dirname(os.path.abspath(__file__))
+)
 SONGS_DIR = os.path.join(BASE_DIR, "storage", "songs")
 LYRICS_DIR = os.path.join(BASE_DIR, "storage", "lyrics")
 COVERS_DIR = os.path.join(BASE_DIR, "storage", "covers")
@@ -155,11 +160,67 @@ def _backfill_missing_durations(conn) -> None:
             )
 
 
+def _detect_lan_ip() -> str:
+    """Return this machine's primary LAN IPv4 address (no packets sent)."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("10.255.255.255", 1))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+def _load_dotenv() -> None:
+    """Load simple KEY=VALUE pairs from .env in BASE_DIR without overriding env."""
+    env_path = os.path.join(BASE_DIR, ".env")
+    if not os.path.isfile(env_path):
+        return
+    try:
+        with open(env_path, "r", encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                k = k.strip()
+                v = v.strip().strip('"').strip("'")
+                if k:
+                    os.environ.setdefault(k, v)
+    except OSError:
+        pass
+
+
+DEFAULT_CORS_ORIGINS = [
+    "https://macqiu.github.io",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "https://10.0.0.122:5173",
+    "http://10.0.0.122:5173",
+    "http://127.0.0.1:5173",
+]
+
+
+def _allowed_cors_origins() -> list[str]:
+    origins = list(DEFAULT_CORS_ORIGINS)
+    extra = os.environ.get("SPECTRUM_CORS_ORIGINS", "")
+    for item in extra.split(","):
+        item = item.strip().rstrip("/")
+        if item and item not in origins:
+            origins.append(item)
+    return origins
+
+
 def create_app() -> Flask:
+    _load_dotenv()
     app = Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"] = MAX_CONTENT_LENGTH
+    api_token = os.environ.get("SPECTRUM_API_TOKEN", "").strip()
     CORS(
         app,
+        origins=_allowed_cors_origins(),
+        allow_headers=["Content-Type", "Authorization"],
         expose_headers=["Content-Length", "Content-Range", "Accept-Ranges"],
         allow_private_network=True,
     )
@@ -178,14 +239,28 @@ def create_app() -> Flask:
         format="%(asctime)s [%(levelname)s] %(message)s",
     )
 
-    # ----- Request logging ------------------------------------------------
+    # ----- Request logging & optional API token auth ----------------------
 
     @app.before_request
-    def _start_timer() -> None:
+    def _before_request():
         g._start = time.perf_counter()
+        if not api_token or request.method == "OPTIONS":
+            return None
+        auth_header = request.headers.get("Authorization", "")
+        provided = ""
+        if auth_header.startswith("Bearer "):
+            provided = auth_header[7:].strip()
+        elif request.args.get("token"):
+            provided = request.args.get("token", "").strip()
+        if not provided or not hmac.compare_digest(provided, api_token):
+            return jsonify({"error": "unauthorized"}), 401
+        return None
 
     @app.after_request
     def _log_request(response):
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
         elapsed_ms = (time.perf_counter() - getattr(g, "_start", time.perf_counter())) * 1000
         app.logger.info(
             "%s %s -> %s (%.1f ms)",
@@ -219,8 +294,12 @@ def create_app() -> Flask:
     def list_songs():
         with db.get_conn() as conn:
             rows = conn.execute(
-                "SELECT id, title, artist, album, duration, file_path, cover_path, sort_order, date_added, downloaded, is_blank "
-                "FROM songs ORDER BY sort_order ASC, date_added DESC"
+                "SELECT s.id, s.title, s.artist, s.album, s.duration, s.file_path, "
+                "s.cover_path, s.sort_order, s.date_added, s.downloaded, s.is_blank, "
+                "COALESCE(a.play_count, 0) AS play_count, "
+                "COALESCE(a.total_time, 0) AS total_time "
+                "FROM songs s LEFT JOIN analytics a ON a.song_id = s.id "
+                "ORDER BY s.sort_order ASC, s.date_added DESC"
             ).fetchall()
         result = []
         for r in rows:
@@ -483,7 +562,7 @@ def create_app() -> Flask:
         with db.get_conn() as conn:
             rows = conn.execute(
                 "SELECT a.name, a.image_path, a.image_position, "
-                "a.image_position_mobile, a.created_at, "
+                "a.image_position_mobile, a.album_order, a.created_at, "
                 "COUNT(s.id) AS song_count "
                 "FROM artists a LEFT JOIN songs s ON s.artist = a.name "
                 "GROUP BY a.name ORDER BY a.name"
@@ -492,8 +571,31 @@ def create_app() -> Flask:
         for r in rows:
             d = dict(r)
             d["image_url"] = f"/artist-image/{url_quote(d['name'])}" if d.get("image_path") else None
+            raw_order = d.get("album_order")
+            if raw_order:
+                try:
+                    parsed = json.loads(raw_order)
+                    d["album_order"] = parsed if isinstance(parsed, list) else None
+                except (TypeError, ValueError):
+                    d["album_order"] = None
+            else:
+                d["album_order"] = None
             result.append(d)
         return jsonify(result)
+
+    @app.put("/artists/<path:name>/album-order")
+    def update_artist_album_order(name: str):
+        body = request.get_json(silent=True) or {}
+        album_order = body.get("album_order")
+        if not isinstance(album_order, list) or not all(isinstance(x, str) for x in album_order):
+            return jsonify({"error": "album_order must be a list of strings"}), 400
+        with db.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO artists (name, album_order) VALUES (?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET album_order = excluded.album_order",
+                (name, json.dumps(album_order)),
+            )
+        return jsonify({"ok": True, "album_order": album_order})
 
     @app.post("/artists/<path:name>/image")
     def upload_artist_image(name: str):
@@ -563,6 +665,12 @@ def create_app() -> Flask:
                 "FROM playlists p LEFT JOIN playlist_songs ps ON ps.playlist_id = p.id "
                 "GROUP BY p.id ORDER BY p.created_at DESC"
             ).fetchall()
+            ps_rows = conn.execute(
+                "SELECT playlist_id, song_id FROM playlist_songs ORDER BY position"
+            ).fetchall()
+            songs_by_pl: dict[str, list[str]] = {}
+            for pr in ps_rows:
+                songs_by_pl.setdefault(pr["playlist_id"], []).append(pr["song_id"])
             result = []
             for r in rows:
                 d = dict(r)
@@ -573,6 +681,7 @@ def create_app() -> Flask:
                     (d["id"],),
                 ).fetchone()
                 d["cover_url"] = f"/covers/{first['id']}" if first and first["cover_path"] else None
+                d["song_ids"] = songs_by_pl.get(d["id"], [])
                 result.append(d)
         return jsonify(result)
 
@@ -1431,6 +1540,36 @@ def create_app() -> Flask:
             return True
         return name.startswith("storage/")
 
+    @app.get("/admin/pairing-info")
+    def admin_pairing_info():
+        lan_ip = os.environ.get("SPECTRUM_LAN_IP", "").strip() or _detect_lan_ip()
+        https_port = int(os.environ.get("SPECTRUM_HTTPS_PORT", "5443"))
+        cert_dir = os.path.join(BASE_DIR, "certs")
+        ssl_cert = os.environ.get("SPECTRUM_SSL_CERT", os.path.join(cert_dir, "cert.pem"))
+        ssl_key = os.environ.get("SPECTRUM_SSL_KEY", os.path.join(cert_dir, "key.pem"))
+        https_enabled = os.path.isfile(ssl_cert) and os.path.isfile(ssl_key)
+        server_url = f"https://{lan_ip}:{https_port}" if https_enabled else f"http://{lan_ip}:5000"
+        pwa_url = os.environ.get(
+            "SPECTRUM_PWA_URL", "https://macqiu.github.io/music_player_server/"
+        ).rstrip("/") + "/"
+        payload = {"u": server_url}
+        if api_token:
+            payload["t"] = api_token
+        encoded = base64.urlsafe_b64encode(
+            json.dumps(payload, separators=(",", ":")).encode("utf-8")
+        ).decode("ascii").rstrip("=")
+        local_pwa_scheme = "https" if https_enabled else "http"
+        local_pwa_url = f"{local_pwa_scheme}://{lan_ip}:5173/music_player_server/"
+        return jsonify({
+            "server_url": server_url,
+            "https_enabled": https_enabled,
+            "token_enabled": bool(api_token),
+            "pwa_url": pwa_url,
+            "pairing_url": f"{pwa_url}#pair={encoded}",
+            "local_pwa_url": local_pwa_url,
+            "local_pairing_url": f"{local_pwa_url}#pair={encoded}",
+        })
+
     @app.get("/admin/export")
     def admin_export():
         if os.path.isfile(db.DB_PATH):
@@ -1526,7 +1665,7 @@ app = create_app()
 
 HTTP_PORT = 5000
 HTTPS_PORT = int(os.environ.get("SPECTRUM_HTTPS_PORT", "5443"))
-CERT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "certs")
+CERT_DIR = os.path.join(BASE_DIR, "certs")
 SSL_CERT = os.environ.get("SPECTRUM_SSL_CERT", os.path.join(CERT_DIR, "cert.pem"))
 SSL_KEY = os.environ.get("SPECTRUM_SSL_KEY", os.path.join(CERT_DIR, "key.pem"))
 

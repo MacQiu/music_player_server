@@ -29,6 +29,7 @@ export interface Artist {
   name: string;
   image_path?: string;
   image_url?: string | null;
+  album_order?: string[] | null;
   created_at?: string;
   song_count: number;
 }
@@ -39,6 +40,7 @@ export interface Playlist {
   created_at?: string;
   song_count: number;
   cover_url?: string | null;
+  song_ids?: string[];
 }
 
 export interface PlaylistDetail {

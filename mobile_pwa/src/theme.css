@@ -285,7 +285,11 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  animation: fade-in 0.15s ease-out;
+  animation: fade-in 0.2s ease-out;
+}
+.sheet-backdrop.closing {
+  animation: fade-out 0.2s ease forwards;
+  pointer-events: none;
 }
 .sheet {
   background: var(--surface);
@@ -294,6 +298,20 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
   max-height: 70%;
   display: flex;
   flex-direction: column;
+  animation: slide-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet-panel {
+  animation: slide-up 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.sheet.closing,
+.sheet-panel.closing {
+  animation: slide-down 0.2s ease-in forwards;
+}
+.sheet.dismissing,
+.sheet-panel.dismissing,
+.sheet.dismissing.closing,
+.sheet-panel.dismissing.closing {
+  animation: none;
 }
 .sheet-title { font-size: var(--fs-lg); font-weight: 700; text-align: center; margin-bottom: var(--sp-lg); }
 .sheet-body { overflow-y: auto; }
@@ -310,6 +328,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .sheet-section-label { font-size: var(--fs-sm); color: var(--text-muted); font-weight: 600; text-transform: uppercase; margin-bottom: var(--sp-xs); }
 
 @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes fade-out { from { opacity: 1; } to { opacity: 0; } }
 
 /* ---------- Modal layers ---------- */
 
@@ -325,8 +344,8 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .modal-layer.docked {
   position: absolute;
 }
-.modal-layer.docked.dismissing,
-.modal-layer.docked.dismissing.closing {
+.modal-layer.dismissing,
+.modal-layer.dismissing.closing {
   animation: none;
 }
 .modal-layer.docked .modal-body {
@@ -532,7 +551,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .ctrl-btn { padding: var(--sp-sm); color: #fff; }
 .play-inner { width: 60px; height: 60px; border-radius: 50%; background: #fff; color: #000; display: flex; align-items: center; justify-content: center; }
 .play-inner.panning { background: rgba(0, 0, 0, 0.55); color: #fff; }
-.bottom-row { display: flex; align-items: center; justify-content: center; gap: 40px; padding: var(--sp-sm) 0 var(--sp-md); }
+.bottom-row { display: flex; align-items: center; justify-content: space-between; padding: var(--sp-sm) 24px var(--sp-md); }
 .repeat-one { position: absolute; bottom: 6px; right: 6px; font-size: 9px; font-weight: 700; color: var(--accent); }
 
 /* Range slider (seek bar) */

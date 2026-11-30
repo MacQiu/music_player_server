@@ -1,11 +1,17 @@
 import { kvGet, kvSet } from '../storage/db';
 
 const SERVER_KEY = 'mp_server_url';
+const TOKEN_KEY = 'mp_api_token';
 let _baseUrl = '';
+let _apiToken = '';
 
 export async function loadServerUrl(): Promise<string> {
-  const url = await kvGet<string>(SERVER_KEY);
+  const [url, token] = await Promise.all([
+    kvGet<string>(SERVER_KEY),
+    kvGet<string>(TOKEN_KEY),
+  ]);
   _baseUrl = url || '';
+  _apiToken = token || '';
   return _baseUrl;
 }
 
@@ -18,18 +24,38 @@ export function getBaseUrl(): string {
   return _baseUrl;
 }
 
+export async function saveApiToken(token: string): Promise<void> {
+  _apiToken = token.trim();
+  await kvSet(TOKEN_KEY, _apiToken);
+}
+
+export function getApiToken(): string {
+  return _apiToken;
+}
+
+export function getAuthHeaders(): Record<string, string> {
+  return _apiToken ? { Authorization: `Bearer ${_apiToken}` } : {};
+}
+
+function withTokenParam(url: string): string {
+  if (!_apiToken) return url;
+  const sep = url.includes('?') ? '&' : '?';
+  return `${url}${sep}token=${encodeURIComponent(_apiToken)}`;
+}
+
 async function request(method: string, path: string, opts?: { body?: any; isFormData?: boolean }) {
   if (!_baseUrl) throw new Error('Server not configured');
   const controller = new AbortController();
   // Uploads can be large; everything else should fail fast when the server is unreachable.
   const timeout = setTimeout(() => controller.abort(), opts?.isFormData ? 120000 : 3000);
 
-  const fetchOpts: RequestInit = { method, signal: controller.signal };
+  const headers: Record<string, string> = { ...getAuthHeaders() };
+  const fetchOpts: RequestInit = { method, signal: controller.signal, headers };
 
   if (opts?.body && opts.isFormData) {
     fetchOpts.body = opts.body;
   } else if (opts?.body) {
-    fetchOpts.headers = { 'Content-Type': 'application/json' };
+    headers['Content-Type'] = 'application/json';
     fetchOpts.body = JSON.stringify(opts.body);
   }
 
@@ -85,13 +111,13 @@ export async function deleteSong(songId: string) {
 }
 
 export function getDownloadUrl(songId: string): string {
-  return `${_baseUrl}/download/${songId}`;
+  return withTokenParam(`${_baseUrl}/download/${songId}`);
 }
 
 // ---- Cover images ----
 
 export function getCoverUrl(songId: string): string {
-  return `${_baseUrl}/covers/${songId}`;
+  return withTokenParam(`${_baseUrl}/covers/${songId}`);
 }
 
 export async function uploadCover(songId: string, image: File) {
@@ -111,7 +137,7 @@ export async function getArtists() {
 }
 
 export function getArtistImageUrl(name: string): string {
-  return `${_baseUrl}/artist-image/${encodeURIComponent(name)}`;
+  return withTokenParam(`${_baseUrl}/artist-image/${encodeURIComponent(name)}`);
 }
 
 export async function uploadArtistImage(name: string, image: File) {

@@ -1,10 +1,49 @@
+import { useEffect, useRef, useState } from 'react';
+
+const WRAPPED_RE = /^Your \d{4} Playback$/;
+
 export default function SongContextMenu({
   menu, onClose, onPlay, onAddToQueue, onRemoveFromQueue,
   inQueue, onSetCover, onAddAudio, playlists = [], onAddToPlaylist,
+  devMode = false,
 }) {
+  const menuRef = useRef(null);
+  const [subOpen, setSubOpen] = useState(false);
+
+  useEffect(() => {
+    setSubOpen(false);
+    if (!menu) return;
+    const onPointerDown = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        onClose();
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('mousedown', onPointerDown, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onPointerDown, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [menu, onClose]);
+
   if (!menu) return null;
+
+  const targetPlaylists = devMode
+    ? playlists
+    : playlists.filter((p) => !WRAPPED_RE.test(p.name));
+
+  const openLeft = typeof window !== 'undefined' && menu.x + 380 > window.innerWidth;
+
   return (
-    <div className="context-menu" style={{ top: menu.y, left: menu.x }} onClick={(e) => e.stopPropagation()}>
+    <div
+      ref={menuRef}
+      className="context-menu"
+      style={{ top: menu.y, left: menu.x }}
+      onClick={(e) => e.stopPropagation()}
+    >
       {!!menu.song.is_blank && (
         <button onClick={() => { onClose(); onAddAudio(menu.song.id); }}>Add Audio</button>
       )}
@@ -14,14 +53,31 @@ export default function SongContextMenu({
         <button onClick={() => onRemoveFromQueue(menu.song.id)}>Remove from Queue</button>
       )}
       <button onClick={() => onSetCover(menu.song.id)}>Set Cover</button>
-      {playlists.length > 0 && (
+      {targetPlaylists.length > 0 && (
         <>
           <div className="context-menu__divider" />
-          {playlists.map((p) => (
-            <button key={p.id} onClick={() => onAddToPlaylist(p.id, menu.song.id)}>
-              Add to &ldquo;{p.name}&rdquo;
+          <div
+            className="context-menu__submenu-wrap"
+            onMouseEnter={() => setSubOpen(true)}
+            onMouseLeave={() => setSubOpen(false)}
+          >
+            <button
+              className="context-menu__submenu-trigger"
+              onClick={() => setSubOpen((v) => !v)}
+            >
+              <span>Add to Playlist</span>
+              <span className="context-menu__arrow">▸</span>
             </button>
-          ))}
+            {subOpen && (
+              <div className={`context-menu context-menu__submenu ${openLeft ? 'context-menu__submenu--left' : ''}`}>
+                {targetPlaylists.map((p) => (
+                  <button key={p.id} onClick={() => onAddToPlaylist(p.id, menu.song.id)}>
+                    {p.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
         </>
       )}
     </div>
