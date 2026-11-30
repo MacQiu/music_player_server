@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
-import { uploadArtistImage, uploadCover, addSongToPlaylist } from '../api/client';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { uploadArtistImage, uploadCover, addSongToPlaylist, updateArtistAlbumOrder } from '../api/client';
 import SongView from './SongView';
 import GridCard, { SectionHeader } from './GridCard';
 import SongContextMenu from './SongContextMenu';
@@ -9,7 +9,7 @@ export default function ArtistView({
   artistName, onBack, songs, artists, playlists = [], playSong, addToQueue,
   manualQueue, removeFromQueue,
   currentSong, refreshArtists, refreshSongs, onOpenPlaylist,
-  imgVersion, bumpImgVersion,
+  imgVersion, bumpImgVersion, devMode = false,
 }) {
   const artist = artists.find(a => a.name === artistName);
   const artistSongs = useMemo(() => songs.filter(s => s.artist === artistName), [songs, artistName]);
@@ -19,7 +19,13 @@ export default function ArtistView({
   const [uploading, setUploading] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [contextMenu, setContextMenu] = useState(null);
+  const [localAlbumOrder, setLocalAlbumOrder] = useState(null);
+  const [dragAlbumIdx, setDragAlbumIdx] = useState(null);
   const { openPicker, input: audioInput } = useAttachAudio(() => refreshSongs?.());
+
+  useEffect(() => {
+    setLocalAlbumOrder(null);
+  }, [artistName, artist?.album_order]);
 
   const iv = imgVersion ? `?v=${imgVersion}` : '';
 
@@ -31,8 +37,34 @@ export default function ArtistView({
       map[album].songs.push(s);
       if (!map[album].cover && s.cover_url) map[album].cover = s.cover_url;
     });
-    return Object.values(map);
-  }, [artistSongs]);
+    const list = Object.values(map);
+    const savedOrder = localAlbumOrder ?? artist?.album_order;
+    if (Array.isArray(savedOrder) && savedOrder.length > 0) {
+      const rank = new Map(savedOrder.map((name, i) => [name, i]));
+      list.sort((a, b) => {
+        const ra = rank.has(a.name) ? rank.get(a.name) : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.name) ? rank.get(b.name) : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+      });
+    }
+    return list;
+  }, [artistSongs, artist?.album_order, localAlbumOrder]);
+
+  const saveAlbumOrder = async (nextNames) => {
+    setLocalAlbumOrder(nextNames);
+    try {
+      await updateArtistAlbumOrder(artistName, nextNames);
+      refreshArtists?.();
+    } catch { /* ignore */ }
+  };
+
+  const moveAlbum = (fromIdx, toIdx) => {
+    if (fromIdx === toIdx || toIdx < 0 || toIdx >= albumGroups.length) return;
+    const names = albumGroups.map(a => a.name);
+    const [moved] = names.splice(fromIdx, 1);
+    names.splice(toIdx, 0, moved);
+    saveAlbumOrder(names);
+  };
 
   const handleImageUpload = async (e) => {
     const file = e.target.files?.[0];
@@ -47,16 +79,21 @@ export default function ArtistView({
     e.target.value = '';
   };
 
+  const popularSongs = useMemo(
+    () => [...artistSongs].sort((a, b) => (b.play_count || 0) - (a.play_count || 0)),
+    [artistSongs],
+  );
+
   const handlePlayAll = () => {
-    if (artistSongs.length === 0) return;
-    playSong(artistSongs[0], artistSongs);
+    if (popularSongs.length === 0) return;
+    playSong(popularSongs[0], popularSongs);
   };
 
   const imgUrl = artist?.image_url
     ? `/api${artist.image_url}${iv}`
     : null;
 
-  const displaySongs = showAll ? artistSongs : artistSongs.slice(0, 5);
+  const displaySongs = showAll ? popularSongs : popularSongs.slice(0, 5);
 
   const handleContext = (e, song) => {
     e.preventDefault();
@@ -133,8 +170,8 @@ export default function ArtistView({
                 song={song}
                 index={idx}
                 isActive={currentSong?.id === song.id}
-                onPlay={() => playSong(song, artistSongs)}
-                onDoubleClick={() => playSong(song, artistSongs)}
+                onPlay={() => playSong(song, popularSongs)}
+                onClick={() => playSong(song, popularSongs)}
                 onContextMenu={(e) => handleContext(e, song)}
                 showArtist={false}
                 showAlbum
@@ -158,21 +195,75 @@ export default function ArtistView({
 
         {albumGroups.length > 1 && (
           <section className="av__section">
-            <SectionHeader title="Discography" />
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
+              <SectionHeader title="Discography" />
+              {devMode && (
+                <span style={{ fontSize: '0.78rem', color: '#f5a623', opacity: 0.9 }}>
+                  Dev Mode: Drag cards or use ← / → to reorder
+                </span>
+              )}
+            </div>
             <div className="home-page__grid">
-              {albumGroups.map(album => (
-                <GridCard
+              {albumGroups.map((album, idx) => (
+                <div
                   key={album.name}
-                  imgSrc={album.cover ? `/api${album.cover}${iv}` : null}
-                  title={album.name}
-                  subtitle={`${album.songs.length} song${album.songs.length !== 1 ? 's' : ''}`}
-                  onClick={() => {
-                    if (album.songs.length) playSong(album.songs[0], album.songs);
-                  }}
-                  onPlay={() => {
-                    if (album.songs.length) playSong(album.songs[0], album.songs);
-                  }}
-                />
+                  draggable={devMode}
+                  onDragStart={devMode ? () => setDragAlbumIdx(idx) : undefined}
+                  onDragOver={devMode ? (e) => e.preventDefault() : undefined}
+                  onDrop={devMode ? (e) => {
+                    e.preventDefault();
+                    if (dragAlbumIdx !== null) moveAlbum(dragAlbumIdx, idx);
+                    setDragAlbumIdx(null);
+                  } : undefined}
+                  onDragEnd={devMode ? () => setDragAlbumIdx(null) : undefined}
+                  style={devMode ? {
+                    position: 'relative',
+                    cursor: 'grab',
+                    opacity: dragAlbumIdx === idx ? 0.5 : 1,
+                  } : undefined}
+                >
+                  <GridCard
+                    imgSrc={album.cover ? `/api${album.cover}${iv}` : null}
+                    title={album.name}
+                    subtitle={`${album.songs.length} song${album.songs.length !== 1 ? 's' : ''}`}
+                    onClick={() => {
+                      if (album.songs.length) playSong(album.songs[0], album.songs);
+                    }}
+                    onPlay={() => {
+                      if (album.songs.length) playSong(album.songs[0], album.songs);
+                    }}
+                  />
+                  {devMode && (
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'center',
+                        gap: '0.35rem',
+                        marginTop: '0.35rem',
+                      }}
+                    >
+                      <button
+                        className="sv-action-btn"
+                        disabled={idx === 0}
+                        onClick={() => moveAlbum(idx, idx - 1)}
+                        title="Move earlier"
+                        style={{ padding: '0.15rem 0.45rem', opacity: idx === 0 ? 0.35 : 1 }}
+                      >
+                        ←
+                      </button>
+                      <button
+                        className="sv-action-btn"
+                        disabled={idx === albumGroups.length - 1}
+                        onClick={() => moveAlbum(idx, idx + 1)}
+                        title="Move later"
+                        style={{ padding: '0.15rem 0.45rem', opacity: idx === albumGroups.length - 1 ? 0.35 : 1 }}
+                      >
+                        →
+                      </button>
+                    </div>
+                  )}
+                </div>
               ))}
             </div>
           </section>
@@ -190,6 +281,7 @@ export default function ArtistView({
         onAddAudio={(songId) => { setContextMenu(null); openPicker(songId); }}
         playlists={playlists}
         onAddToPlaylist={handleAddToPlaylist}
+        devMode={devMode}
       />
     </div>
   );

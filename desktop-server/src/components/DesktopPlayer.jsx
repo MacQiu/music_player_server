@@ -93,13 +93,13 @@ export default function DesktopPlayer({
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M21 3H3c-1.11 0-2 .89-2 2v14c0 1.11.89 2 2 2h18c1.11 0 2-.89 2-2V5c0-1.11-.89-2-2-2zm0 16H3V5h18v14zM5 15h14v2H5v-2zm0-4h14v2H5v-2zm0-4h14v2H5V7z"/></svg>
           {showDetails && <span className="dplayer__dot" />}
         </button>
-        <button className={`dplayer__btn dplayer__btn--extra ${showLyrics ? 'dplayer__btn--active' : ''}`} onClick={onToggleLyrics} title="Lyrics">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 9H7v-2h6v2zm2 4H7v-2h8v2zm-3-8V3.5L18.5 9H13z"/></svg>
-          {showLyrics && <span className="dplayer__dot" />}
-        </button>
         <button className={`dplayer__btn dplayer__btn--extra ${showQueue ? 'dplayer__btn--active' : ''}`} onClick={onToggleQueue} title="Queue">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18a3 3 0 103 3V8h3V6h-5z"/></svg>
           {showQueue && <span className="dplayer__dot" />}
+        </button>
+        <button className={`dplayer__btn dplayer__btn--extra ${showLyrics ? 'dplayer__btn--active' : ''}`} onClick={onToggleLyrics} title="Lyrics">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8l-6-6zm-1 9H7v-2h6v2zm2 4H7v-2h8v2zm-3-8V3.5L18.5 9H13z"/></svg>
+          {showLyrics && <span className="dplayer__dot" />}
         </button>
         <div className="dplayer__volume">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0014 8.5v7a4.47 4.47 0 002.5-3.5zM14 3.23v2.06a6.51 6.51 0 010 13.42v2.06A8.5 8.5 0 0014 3.23z"/></svg>

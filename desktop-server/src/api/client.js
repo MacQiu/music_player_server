@@ -105,6 +105,12 @@ export async function updateArtistPosition(name, imagePosition) {
   });
 }
 
+export async function updateArtistAlbumOrder(name, albumOrder) {
+  return request('PUT', `/artists/${encodeURIComponent(name)}/album-order`, {
+    body: { album_order: albumOrder },
+  });
+}
+
 // ---- Playlists ----
 
 export async function getPlaylists() {
@@ -172,6 +178,10 @@ export async function getPeriodAnalytics(type, key) {
 
 export async function getWrappedStatus() {
   return request('GET', '/wrapped/status');
+}
+
+export async function getPairingInfo() {
+  return request('GET', '/admin/pairing-info');
 }
 
 export async function exportLibrary() {

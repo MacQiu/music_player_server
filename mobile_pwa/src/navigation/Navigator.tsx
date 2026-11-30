@@ -38,13 +38,17 @@ export function NavigationProvider({ children }: { children: React.ReactNode }) 
   const [stack, setStack] = useState<StackEntry[]>([]);
   const keyRef = useRef(0);
   const depthRef = useRef(0);
+  const programmaticBackRef = useRef(false);
 
-  const popTop = useCallback(() => {
+  const popTop = useCallback((immediate = false) => {
     setStack(prev => {
       const idx = [...prev].reverse().findIndex(e => !e.closing);
       if (idx < 0) return prev;
       const realIdx = prev.length - 1 - idx;
       const entry = prev[realIdx];
+      if (immediate) {
+        return prev.filter(e => e.key !== entry.key);
+      }
       setTimeout(() => setStack(s => s.filter(e => e.key !== entry.key)), CLOSE_MS);
       return prev.map((e, i) => (i === realIdx ? { ...e, closing: true } : e));
     });
@@ -53,10 +57,13 @@ export function NavigationProvider({ children }: { children: React.ReactNode }) 
   useEffect(() => {
     history.replaceState({ depth: 0 }, '');
     const onPop = (e: PopStateEvent) => {
+      const wasProgrammatic = programmaticBackRef.current;
+      programmaticBackRef.current = false;
       const depth = (e.state && typeof e.state.depth === 'number') ? e.state.depth : 0;
       while (depthRef.current > depth) {
         depthRef.current -= 1;
-        popTop();
+        // Native iOS/browser edge-swipe already animated the transition; don't replay slide-down.
+        popTop(!wasProgrammatic);
       }
       depthRef.current = depth;
     };
@@ -71,7 +78,10 @@ export function NavigationProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   const back = useCallback(() => {
-    if (depthRef.current > 0) history.back();
+    if (depthRef.current > 0) {
+      programmaticBackRef.current = true;
+      history.back();
+    }
   }, []);
 
   return (

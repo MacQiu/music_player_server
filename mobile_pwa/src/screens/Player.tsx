@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   IoChevronDown, IoPlaySkipBack, IoPlaySkipForward, IoPlay, IoPause,
-  IoShuffle, IoMusicalNote, IoList, IoRepeat,
+  IoShuffle, IoMusicalNote, IoList, IoRepeat, IoEllipsisHorizontal,
+  IoMusicalNotes, IoDownload, IoTrashOutline,
 } from 'react-icons/io5';
 import { usePlayer } from '../contexts/PlayerContext';
+import { useData } from '../contexts/DataContext';
 import { useNav } from '../navigation/Navigator';
 import { useCachedImage } from '../hooks/useCachedImage';
+import Sheet, { SheetDivider, SheetItem } from '../components/Sheet';
+import AddToPlaylistOverlay from '../components/AddToPlaylistOverlay';
 import { fmtClock } from '../utils/format';
 import { Colors } from '../constants/theme';
+import type { Song } from '../types';
 
 const SWIPE_THRESHOLD = 100;
+const HORIZ_SWIPE_THRESHOLD = 70;
 
 function useViewport() {
   const [vp, setVp] = useState({ w: window.innerWidth, h: window.innerHeight });
@@ -25,9 +31,13 @@ export default function PlayerScreen() {
   const { back, push } = useNav();
   const {
     currentSong, playing, currentTime, duration, playbackError,
-    toggle, seek, playNext, playPrevious,
+    sourceList, sourceIndex, manualQueue,
+    toggle, seek, playNext, playPrevious, addToQueue,
     repeatMode, shuffleEnabled, toggleRepeat, toggleShuffle,
   } = usePlayer();
+  const { songs, downloadSongs, removeDownloads } = useData();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
   const { w, h } = useViewport();
   const maxPan = Math.max(h - w, 0);
 
@@ -67,23 +77,49 @@ export default function PlayerScreen() {
     settleTimer.current = setTimeout(() => { setSliding(false); settleTimer.current = null; }, 500);
   };
 
-  // ---- Swipe down to dismiss ----
-  const dragStart = useRef<number | null>(null);
+  // ---- Swipe down to dismiss, swipe left/right for previous/next ----
+  const canPrev = sourceIndex > 0;
+  const canNext = manualQueue.length > 0 || (sourceIndex >= 0 && sourceIndex < sourceList.length - 1);
+
+  const dragStart = useRef<{ x: number; y: number } | null>(null);
+  const dragAxis = useRef<'x' | 'y' | null>(null);
   const [dragY, setDragY] = useState(0);
+  const [dragX, setDragX] = useState(0);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest('input, button')) return;
-    dragStart.current = e.clientY;
+    dragStart.current = { x: e.clientX, y: e.clientY };
+    dragAxis.current = null;
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    if (dragStart.current === null) return;
-    setDragY(Math.max(0, e.clientY - dragStart.current));
+    if (!dragStart.current) return;
+    const dx = e.clientX - dragStart.current.x;
+    const dy = e.clientY - dragStart.current.y;
+    if (!dragAxis.current) {
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      dragAxis.current = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+    }
+    if (dragAxis.current === 'y') {
+      setDragY(Math.max(0, dy));
+    } else {
+      if (dx < 0 && !canPrev) { setDragX(0); return; }
+      if (dx > 0 && !canNext) { setDragX(0); return; }
+      setDragX(dx);
+    }
   };
   const onPointerUp = () => {
-    if (dragStart.current === null) return;
+    if (!dragStart.current) return;
+    const axis = dragAxis.current;
     dragStart.current = null;
-    if (dragY > SWIPE_THRESHOLD) back();
+    dragAxis.current = null;
+    if (axis === 'y') {
+      if (dragY > SWIPE_THRESHOLD) back();
+    } else if (axis === 'x') {
+      if (dragX < -HORIZ_SWIPE_THRESHOLD && canPrev) playPrevious();
+      else if (dragX > HORIZ_SWIPE_THRESHOLD && canNext) playNext();
+    }
     setDragY(0);
+    setDragX(0);
   };
 
   const dismiss = useCallback(() => back(), [back]);
@@ -94,13 +130,24 @@ export default function PlayerScreen() {
 
   if (!currentSong) return null;
 
+  const liveSong = songs.find(s => s.id === currentSong.id) || currentSong;
   const showPanning = playing && !!coverUri;
   const pct = duration > 0 ? (shownTime / duration) * 100 : 0;
+
+  const dragTransform = dragY
+    ? `translateY(${dragY}px)`
+    : dragX
+      ? `translateX(${dragX}px)`
+      : undefined;
 
   return (
     <div
       className="player"
-      style={{ transform: dragY ? `translateY(${dragY}px)` : undefined, transition: dragY ? 'none' : 'transform 0.2s' }}
+      style={{
+        transform: dragTransform,
+        transition: dragY || dragX ? 'none' : 'transform 0.2s',
+        touchAction: 'none',
+      }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
@@ -203,8 +250,41 @@ export default function PlayerScreen() {
               {repeatMode === 'song' && <span className="repeat-one">1</span>}
             </div>
           </button>
+          <button className="ctrl-btn" onClick={() => setMenuOpen(true)} aria-label="More">
+            <div className={`btn-circle ${showPanning ? 'bg' : ''}`}>
+              <IoEllipsisHorizontal size={22} />
+            </div>
+          </button>
         </div>
       </div>
+
+      <Sheet open={menuOpen} onClose={() => setMenuOpen(false)} title={liveSong.title}>
+        <SheetItem icon={<IoList size={20} />} label="Add to Queue" onClick={() => {
+          addToQueue(liveSong);
+          setMenuOpen(false);
+        }} />
+        <SheetItem icon={<IoMusicalNotes size={20} />} label="Add to Playlist" onClick={() => {
+          setMenuOpen(false);
+          setPlaylistSong(liveSong);
+        }} />
+        {!liveSong.is_blank && (
+          liveSong.downloaded ? (
+            <SheetItem icon={<IoTrashOutline size={20} />} label="Delete Local Download" color={Colors.danger} onClick={() => {
+              setMenuOpen(false);
+              removeDownloads([liveSong]);
+            }} />
+          ) : (
+            <SheetItem icon={<IoDownload size={20} />} label="Download" onClick={() => {
+              setMenuOpen(false);
+              downloadSongs([liveSong]);
+            }} />
+          )
+        )}
+        <SheetDivider />
+        <SheetItem label="Cancel" color={Colors.textMuted} onClick={() => setMenuOpen(false)} />
+      </Sheet>
+
+      <AddToPlaylistOverlay song={playlistSong} onClose={() => setPlaylistSong(null)} />
     </div>
   );
 }

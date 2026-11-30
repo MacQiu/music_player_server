@@ -7,7 +7,7 @@ import CoverImage from '../components/CoverImage';
 import ScrollPage from '../components/ScrollPage';
 import { useData } from '../contexts/DataContext';
 import { useNav } from '../navigation/Navigator';
-import { getSongs, getBaseUrl } from '../api/client';
+import { getSongs, getBaseUrl, syncLogs } from '../api/client';
 import { flushAll, getQueueSize } from '../storage/playlogQueue';
 import { getStorageEstimate, requestPersistentStorage } from '../storage/db';
 import { getDownloadedBytes } from '../storage/songStorage';
@@ -50,8 +50,14 @@ export default function SyncScreen() {
 
   const doSync = async () => {
     setLoading(l => ({ ...l, sync: true }));
-    try { await flushAll(); setSyncOk(true); }
-    catch { setSyncOk(false); }
+    try {
+      await flushAll();
+      await syncLogs([]);
+      setSyncOk(true);
+      window.dispatchEvent(new Event('spectrum-synced'));
+    } catch {
+      setSyncOk(false);
+    }
     await refreshStorage();
     setLoading(l => ({ ...l, sync: false }));
   };

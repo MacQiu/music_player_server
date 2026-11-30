@@ -23,7 +23,7 @@ export function TableHeader({ fields = ['#', 'Title', 'Artist', 'Album', '', 'Du
 }
 
 export default function SongView({
-  song, index, isActive, onPlay, onDoubleClick, onContextMenu,
+  song, index, isActive, onPlay, onClick, onDoubleClick, onContextMenu,
   showCover = true, showArtist = true, showAlbum = true,
   showDuration = true, actions, draggable, onDragStart, onDragOver, onDrop, onDragEnd,
   isDragging, dragOverPosition,
@@ -50,6 +50,7 @@ export default function SongView({
       className={rowClass}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
+      onClick={onClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       draggable={draggable}
@@ -60,7 +61,7 @@ export default function SongView({
     >
       <div className="sv-row__index" style={{ flex: weights[0] }}>
         {hovered ? (
-          <button className="sv-row__play-btn" onClick={onPlay} title="Play">
+          <button className="sv-row__play-btn" onClick={(e) => { e.stopPropagation(); onPlay?.(); }} title="Play">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>
           </button>
         ) : isActive ? (

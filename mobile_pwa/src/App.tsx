@@ -4,7 +4,9 @@ import { IoHome, IoMusicalNotes, IoBarChart, IoSync } from 'react-icons/io5';
 import { PlayerProvider } from './contexts/PlayerContext';
 import { DataProvider } from './contexts/DataContext';
 import { NavigationProvider, useNav, type TabName, type StackEntry } from './navigation/Navigator';
-import { loadServerUrl, saveServerUrl } from './api/client';
+import { loadServerUrl } from './api/client';
+import { applyPairing, consumePairingFromHash, type PairingPayload } from './utils/pairing';
+import QrScannerModal from './components/QrScannerModal';
 import MiniPlayer from './components/MiniPlayer';
 import HomeScreen from './screens/Home';
 import LibraryScreen from './screens/Library';
@@ -26,34 +28,26 @@ const TABS: { name: TabName; label: string; icon: IconType }[] = [
 ];
 
 function ServerSetup({ onDone }: { onDone: () => void }) {
-  const [url, setUrl] = useState('');
+  const [scanning, setScanning] = useState(false);
 
-  const submit = async () => {
-    if (!url.trim()) return;
-    await saveServerUrl(url.trim());
+  const handleScanned = async (payload: PairingPayload) => {
+    setScanning(false);
+    await applyPairing(payload);
     onDone();
   };
 
   return (
     <div className="setup">
-      <div className="setup-title">Spectrum</div>
-      <div className="setup-sub">Enter your server address</div>
-      <input
-        className="setup-input"
-        value={url}
-        onChange={e => setUrl(e.target.value)}
-        onKeyDown={e => { if (e.key === 'Enter') submit(); }}
-        placeholder="https://192.168.1.42:5443"
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-        inputMode="url"
+      <img
+        src={`${import.meta.env.BASE_URL}icon-192.png`}
+        alt="Spectrum"
+        style={{ width: 92, height: 92, borderRadius: 20, marginBottom: 14 }}
       />
-      <button className="setup-btn" disabled={!url.trim()} onClick={submit}>Connect</button>
-      <div className="setup-hint">
-        Use your PC's Wi-Fi address with <b>https://</b> and port <b>5443</b>.
-        Safari blocks plain http:// servers from this page.
-      </div>
+      <div className="setup-title">Spectrum</div>
+      <button className="setup-btn" style={{ marginTop: 20 }} onClick={() => setScanning(true)}>
+        Scan Pairing QR
+      </button>
+      {scanning && <QrScannerModal onScanned={handleScanned} onClose={() => setScanning(false)} />}
     </div>
   );
 }
@@ -80,6 +74,7 @@ function TabBar() {
 }
 
 const DOCKED_ROUTES = new Set(['playlist', 'artist']);
+const SWIPE_DOWN_ROUTES = new Set(['playlist', 'artist', 'queue', 'lyrics']);
 
 function ModalLayer({ entry, index }: { entry: StackEntry; index: number }) {
   const { back } = useNav();
@@ -96,65 +91,101 @@ function ModalLayer({ entry, index }: { entry: StackEntry; index: number }) {
     case 'artist': content = <ArtistScreen artistName={r.artist} />; break;
   }
   const docked = DOCKED_ROUTES.has(r.name);
+  const swipeDownEnabled = SWIPE_DOWN_ROUTES.has(r.name);
 
   useEffect(() => {
-    if (!docked) return;
+    if (!swipeDownEnabled) return;
     const layer = layerRef.current;
     if (!layer) return;
     let startY = 0;
     let startX = 0;
     let tracking = false;
+    let axis: 'x' | 'y' | null = null;
+    let canSwipeDown = false;
+    let startedOnHeader = false;
+    let inHorizScroll = false;
     let pulled = 0;
 
     const atTop = () => {
       const body = layer.querySelector('.modal-body');
-      return !body || body.scrollTop <= 2;
+      return !body || body.scrollTop <= 1;
     };
 
     const onStart = (e: TouchEvent) => {
-      if (layer.querySelector('.edit-banner, .sheet-backdrop')) return;
+      if (layer.querySelector('.edit-banner, .sheet-backdrop, .edit-actions')) return;
       const target = e.target as Element;
-      if (target.closest('.selection-bar, input, textarea')) return;
-      if (!atTop()) return;
+      if (target.closest('.selection-bar, .drag-handle, input, textarea')) return;
       startY = e.touches[0].clientY;
       startX = e.touches[0].clientX;
+      // Only allow swipe-down if the gesture begins on the header or while scrolled to the very top.
+      startedOnHeader = !!target.closest('.modal-header');
+      canSwipeDown = startedOnHeader || atTop();
+      inHorizScroll = !!target.closest('.album-row, .set-tabs') && startX >= 36;
       tracking = true;
+      axis = null;
       pulled = 0;
     };
 
     const onMove = (e: TouchEvent) => {
       if (!tracking) return;
-      if (!atTop()) {
-        tracking = false;
-        layer.style.transform = '';
-        return;
-      }
       const dy = e.touches[0].clientY - startY;
       const dx = e.touches[0].clientX - startX;
-      if (pulled === 0 && Math.abs(dx) > Math.abs(dy)) {
-        tracking = false;
-        return;
+
+      if (!axis) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dx) > Math.abs(dy)) {
+          if (!docked || dx <= 0 || inHorizScroll) {
+            tracking = false;
+            return;
+          }
+          axis = 'x';
+        } else {
+          if (!canSwipeDown || dy <= 0) {
+            tracking = false;
+            return;
+          }
+          axis = 'y';
+        }
       }
-      if (dy <= 0) {
-        pulled = 0;
-        layer.style.transform = '';
-        return;
+
+      if (axis === 'y') {
+        if (!startedOnHeader && !atTop()) {
+          tracking = false;
+          layer.style.transform = '';
+          return;
+        }
+        if (dy <= 0) {
+          pulled = 0;
+          layer.style.transform = '';
+          return;
+        }
+        pulled = dy;
+        layer.style.animation = 'none';
+        layer.style.transform = `translateY(${dy}px)`;
+        if (e.cancelable) e.preventDefault();
+      } else {
+        if (dx <= 0) {
+          pulled = 0;
+          layer.style.transform = '';
+          return;
+        }
+        pulled = dx;
+        layer.style.animation = 'none';
+        layer.style.transform = `translateX(${dx}px)`;
+        if (e.cancelable) e.preventDefault();
       }
-      pulled = dy;
-      layer.style.animation = 'none';
-      layer.style.transform = `translateY(${dy}px)`;
-      if (e.cancelable) e.preventDefault();
     };
 
     const onEnd = () => {
       if (!tracking) return;
       tracking = false;
-      if (pulled > 90) {
+      const threshold = axis === 'x' ? 80 : 90;
+      if (axis && pulled > threshold) {
         layer.classList.add('dismissing');
         layer.style.transition = 'transform .22s ease-in';
-        layer.style.transform = 'translateY(100%)';
+        layer.style.transform = axis === 'x' ? 'translateX(100%)' : 'translateY(100%)';
         window.setTimeout(() => back(), 180);
-      } else {
+      } else if (pulled > 0) {
         layer.style.transition = 'transform .2s ease';
         layer.style.transform = '';
         window.setTimeout(() => {
@@ -162,6 +193,7 @@ function ModalLayer({ entry, index }: { entry: StackEntry; index: number }) {
           layer.style.animation = '';
         }, 200);
       }
+      axis = null;
       pulled = 0;
     };
 
@@ -175,7 +207,7 @@ function ModalLayer({ entry, index }: { entry: StackEntry; index: number }) {
       layer.removeEventListener('touchend', onEnd);
       layer.removeEventListener('touchcancel', onEnd);
     };
-  }, [docked, back]);
+  }, [docked, swipeDownEnabled, back]);
 
   return (
     <div
@@ -219,10 +251,12 @@ export default function App() {
   const [hasServer, setHasServer] = useState(false);
 
   useEffect(() => {
-    loadServerUrl().then(url => {
+    (async () => {
+      await consumePairingFromHash();
+      const url = await loadServerUrl();
       setHasServer(!!url);
       setReady(true);
-    });
+    })();
   }, []);
 
   if (!ready) {

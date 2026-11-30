@@ -1,19 +1,30 @@
 import { useMemo, useState } from 'react';
-import { IoChevronBack, IoPerson, IoPlay, IoEllipsisHorizontal } from 'react-icons/io5';
+import {
+  IoChevronBack, IoPerson, IoPlay, IoEllipsisHorizontal,
+  IoList, IoMusicalNotes, IoDownload, IoTrashOutline,
+} from 'react-icons/io5';
 import CoverImage from '../components/CoverImage';
+import Sheet, { SheetDivider, SheetItem } from '../components/Sheet';
+import AddToPlaylistOverlay from '../components/AddToPlaylistOverlay';
 import { useData } from '../contexts/DataContext';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useNav } from '../navigation/Navigator';
 import { uploadArtistImage } from '../api/client';
 import { pickFile } from '../utils/pickFile';
+import { Colors } from '../constants/theme';
 import type { Song } from '../types';
 
 export default function ArtistScreen({ artistName }: { artistName: string }) {
   const { back } = useNav();
-  const { songs, artists, online, imgVersion, refreshArtists, bumpImgVersion } = useData();
+  const {
+    songs, artists, online, imgVersion, refreshArtists, bumpImgVersion,
+    downloadSongs, removeDownloads,
+  } = useData();
   const { playSong, addToQueue } = usePlayer();
   const [uploading, setUploading] = useState(false);
   const [showAllTracks, setShowAllTracks] = useState(false);
+  const [menuSong, setMenuSong] = useState<Song | null>(null);
+  const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
 
   const artist = artists.find(a => a.name === artistName);
   const artistSongs = useMemo(() => songs.filter(s => s.artist === artistName), [songs, artistName]);
@@ -25,14 +36,31 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
       if (!map.has(key)) map.set(key, []);
       map.get(key)!.push(s);
     });
-    return Array.from(map.entries()).map(([album, tracks]) => ({ album, tracks, cover: tracks[0] }));
-  }, [artistSongs]);
+    const list = Array.from(map.entries()).map(([album, tracks]) => ({ album, tracks, cover: tracks[0] }));
+    const savedOrder = artist?.album_order;
+    if (Array.isArray(savedOrder) && savedOrder.length > 0) {
+      const rank = new Map<string, number>();
+      savedOrder.forEach((name, i) => {
+        rank.set(name, i);
+        if (name === 'Unknown Album' && !rank.has('Singles')) rank.set('Singles', i);
+      });
+      list.sort((a, b) => {
+        const ra = rank.has(a.album) ? rank.get(a.album)! : Number.MAX_SAFE_INTEGER;
+        const rb = rank.has(b.album) ? rank.get(b.album)! : Number.MAX_SAFE_INTEGER;
+        return ra - rb;
+      });
+    }
+    return list;
+  }, [artistSongs, artist?.album_order]);
 
-  const popularTracks = useMemo(() => (
-    [...artistSongs]
-      .sort((a, b) => (b.play_count || 0) - (a.play_count || 0))
-      .slice(0, showAllTracks ? 20 : 5)
-  ), [artistSongs, showAllTracks]);
+  const popularAll = useMemo(() => (
+    [...artistSongs].sort((a, b) => (b.play_count || 0) - (a.play_count || 0))
+  ), [artistSongs]);
+
+  const popularTracks = useMemo(
+    () => popularAll.slice(0, showAllTracks ? 20 : 5),
+    [popularAll, showAllTracks],
+  );
 
   const handleImageUpload = async () => {
     if (!online) return;
@@ -48,8 +76,8 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
   };
 
   const handlePlayAll = () => {
-    if (artistSongs.length === 0) return;
-    playSong(artistSongs[0], artistSongs);
+    if (popularAll.length === 0) return;
+    playSong(popularAll[0], popularAll);
   };
 
   return (
@@ -85,7 +113,7 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
         <div className="artist-section">
           <div className="artist-section-title">Popular</div>
           {popularTracks.map((song, idx) => (
-            <div key={song.id} className="artist-song-row" onClick={() => playSong(song, artistSongs)}>
+            <div key={song.id} className="artist-song-row" onClick={() => playSong(song, popularAll)}>
               <span className="track-num">{idx + 1}</span>
               <CoverImage coverUrl={song.cover_url} songId={song.id} size={44} imgVersion={imgVersion} />
               <div style={{ flex: 1, minWidth: 0 }}>
@@ -94,8 +122,8 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
                   {song.play_count ? `${song.play_count} plays` : song.album || 'Unknown'}
                 </div>
               </div>
-              <button className="more-btn" aria-label="Add to queue"
-                onClick={e => { e.stopPropagation(); addToQueue(song); }}>
+              <button className="more-btn" aria-label="More"
+                onClick={e => { e.stopPropagation(); setMenuSong(song); }}>
                 <IoEllipsisHorizontal size={18} />
               </button>
             </div>
@@ -125,6 +153,39 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
           </div>
         </div>
       )}
+
+      <Sheet open={!!menuSong} onClose={() => setMenuSong(null)} title={menuSong?.title}>
+        <SheetItem icon={<IoPlay size={20} />} label="Play Now" onClick={() => {
+          if (menuSong) { playSong(menuSong, popularAll); setMenuSong(null); }
+        }} />
+        <SheetItem icon={<IoList size={20} />} label="Add to Queue" onClick={() => {
+          if (menuSong) { addToQueue(menuSong); setMenuSong(null); }
+        }} />
+        <SheetItem icon={<IoMusicalNotes size={20} />} label="Add to Playlist" onClick={() => {
+          const s = menuSong;
+          setMenuSong(null);
+          if (s) setPlaylistSong(s);
+        }} />
+        {menuSong && !menuSong.is_blank && (
+          menuSong.downloaded ? (
+            <SheetItem icon={<IoTrashOutline size={20} />} label="Delete Local Download" color={Colors.danger} onClick={() => {
+              const s = menuSong;
+              setMenuSong(null);
+              removeDownloads([s]);
+            }} />
+          ) : (
+            <SheetItem icon={<IoDownload size={20} />} label="Download" onClick={() => {
+              const s = menuSong;
+              setMenuSong(null);
+              downloadSongs([s]);
+            }} />
+          )
+        )}
+        <SheetDivider />
+        <SheetItem label="Cancel" color={Colors.textMuted} onClick={() => setMenuSong(null)} />
+      </Sheet>
+
+      <AddToPlaylistOverlay song={playlistSong} onClose={() => setPlaylistSong(null)} />
     </div>
   );
 }

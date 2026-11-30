@@ -20,7 +20,7 @@ function sortSongs(list, field, dir) {
 export default function DesktopLibrary({
   songs, onPlay, addToQueue, onRefreshSongs, playlists,
   manualQueue, removeFromQueue, currentSong,
-  imgVersion, bumpImgVersion,
+  imgVersion, bumpImgVersion, devMode = false,
 }) {
   const [search, setSearch] = useState('');
   const [contextMenu, setContextMenu] = useState(null);
@@ -207,6 +207,7 @@ export default function DesktopLibrary({
         onAddAudio={handleAddAudio}
         playlists={playlists}
         onAddToPlaylist={handleAddToPlaylist}
+        devMode={devMode}
       />
     </div>
   );

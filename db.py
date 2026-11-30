@@ -22,7 +22,10 @@ import logging
 import re
 
 
-DB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+BASE_DIR = os.path.abspath(
+    os.environ.get("SPECTRUM_DATA_DIR") or os.path.dirname(os.path.abspath(__file__))
+)
+DB_DIR = os.path.join(BASE_DIR, "data")
 DB_PATH = os.path.join(DB_DIR, "music.db")
 
 
@@ -78,6 +81,7 @@ CREATE TABLE IF NOT EXISTS artists (
     image_path          TEXT,
     image_position      TEXT DEFAULT 'center 30%',
     image_position_mobile TEXT DEFAULT 'center center',
+    album_order         TEXT,
     created_at          TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -112,7 +116,6 @@ CREATE TABLE IF NOT EXISTS wrapped_jobs (
 WRAPPED_NAME_RE = re.compile(r"^Your (\d{4}) Playback$")
 
 
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 COVERS_DIR = os.path.join(BASE_DIR, "storage", "covers")
 
 
@@ -343,6 +346,10 @@ def init_db() -> None:
             conn.execute("SELECT is_blank FROM songs LIMIT 1")
         except sqlite3.OperationalError:
             conn.execute("ALTER TABLE songs ADD COLUMN is_blank INTEGER DEFAULT 0")
+        try:
+            conn.execute("SELECT album_order FROM artists LIMIT 1")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE artists ADD COLUMN album_order TEXT")
         conn.commit()
 
 
@@ -680,8 +687,12 @@ def wrapped_status(conn: sqlite3.Connection, now: datetime | None = None) -> dic
             "SELECT status FROM wrapped_jobs WHERE year = ?", (year,)
         ).fetchone()
         status = job["status"] if job else "pending"
+        last_sync = _parse_sync_stamp(get_meta(conn, "last_sync_at"))
+        synced_for_window = last_sync is not None and last_sync >= datetime(year, 11, 20)
         should_notify = (
-            date(year, 11, 20) <= today <= date(year, 11, 30) and status != "generated"
+            date(year, 11, 20) <= today <= date(year, 11, 30)
+            and status != "generated"
+            and not synced_for_window
         )
         message = (
             "Sync your listening data before Nov 30 so this year's Wrapped playlist can be generated."

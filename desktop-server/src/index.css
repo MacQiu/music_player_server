@@ -1311,6 +1311,18 @@ section { margin-bottom: 1.5rem; }
 }
 .context-menu button:hover { background: hsla(0,0%,100%,.1); }
 .context-menu__divider { height: 1px; background: var(--border); margin: .3rem 0; }
+.context-menu__submenu-wrap { position: relative; }
+.context-menu__submenu-trigger { display: flex !important; align-items: center; justify-content: space-between; gap: .75rem; }
+.context-menu__arrow { font-size: .75rem; opacity: .7; }
+.context-menu__submenu {
+  position: absolute;
+  top: -.25rem;
+  left: 100%;
+  min-width: 180px;
+  max-height: 280px;
+  overflow-y: auto;
+}
+.context-menu__submenu--left { left: auto; right: 100%; }
 
 /* ============================
    Stats / Analytics

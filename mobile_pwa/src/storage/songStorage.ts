@@ -1,6 +1,6 @@
 import { getDb } from './db';
 import {
-  getBaseUrl, getDownloadUrl, getCoverUrl,
+  getBaseUrl, getDownloadUrl, getCoverUrl, getAuthHeaders,
   getLyricSets, getLyricSetText, getSetColors, getLegend,
 } from '../api/client';
 import { cacheAllLyricsForSong, deleteLyricsForSong } from './lyricsCache';
@@ -48,7 +48,7 @@ export async function downloadSong(
   coverUrl?: string | null,
   onProgress?: (fraction: number) => void,
 ): Promise<void> {
-  const res = await fetch(getDownloadUrl(songId));
+  const res = await fetch(getDownloadUrl(songId), { headers: getAuthHeaders() });
   if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
 
   const total = Number(res.headers.get('Content-Length')) || 0;
@@ -186,7 +186,7 @@ export function fetchImage(key: string, remoteUrl: string, version = 0): Promise
   const p = (async () => {
     try {
       const url = version ? `${remoteUrl}${remoteUrl.includes('?') ? '&' : '?'}v=${version}` : remoteUrl;
-      const res = await fetch(url);
+      const res = await fetch(url, { headers: getAuthHeaders() });
       if (!res.ok) return null;
       const blob = await res.blob();
       if (!blob.type.startsWith('image/')) return null;
