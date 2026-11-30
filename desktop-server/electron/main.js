@@ -59,12 +59,47 @@ function getBundledServerExe() {
   return null
 }
 
+const CERTS_README = `# Spectrum HTTPS Certificates
+
+To connect the Spectrum Mobile PWA (GitHub Pages) to this PC over your home Wi-Fi,
+place \`cert.pem\` and \`key.pem\` in this folder (\`%LOCALAPPDATA%\\Spectrum\\certs\\\`).
+
+## Setup with mkcert
+
+1. Install mkcert and create a local CA (one-time):
+   \`\`\`powershell
+   winget install FiloSottile.mkcert
+   mkcert -install
+   \`\`\`
+
+2. Find your PC's Wi-Fi IPv4 address with \`ipconfig\` (e.g. \`10.0.0.122\`), then generate
+   the server certificate directly into this folder:
+   \`\`\`powershell
+   mkcert -cert-file "$env:LOCALAPPDATA\\Spectrum\\certs\\cert.pem" -key-file "$env:LOCALAPPDATA\\Spectrum\\certs\\key.pem" <YOUR-LAN-IP> localhost 127.0.0.1
+   \`\`\`
+
+3. Trust the CA on your iPhone (one-time):
+   - Run \`mkcert -CAROOT\` to find \`rootCA.pem\` (never share \`rootCA-key.pem\`).
+   - Copy \`rootCA.pem\` to your iPhone as \`rootCA.crt\` and open it in Safari or Apple Mail.
+   - Install the profile under **Settings -> General -> VPN & Device Management**.
+   - Enable full trust under **Settings -> General -> About -> Certificate Trust Settings**.
+
+4. Quit Spectrum from the taskbar tray icon and reopen it, then pair your phone via
+   **Settings -> Pair Phone (QR)**.
+`
+
 function ensurePackagedEnv(dataDir) {
   fs.mkdirSync(dataDir, { recursive: true })
   const envPath = path.join(dataDir, '.env')
   if (!fs.existsSync(envPath)) {
     const token = crypto.randomBytes(24).toString('hex')
     fs.writeFileSync(envPath, `SPECTRUM_API_TOKEN=${token}\n`, 'utf8')
+  }
+  const certsDir = path.join(dataDir, 'certs')
+  fs.mkdirSync(certsDir, { recursive: true })
+  const certsReadme = path.join(certsDir, 'README.md')
+  if (!fs.existsSync(certsReadme)) {
+    fs.writeFileSync(certsReadme, CERTS_README, 'utf8')
   }
 }
 
