@@ -9,6 +9,7 @@ export default function App() {
   const [songs, setSongs] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const recommendationsRef = useRef(null);
   const [playlists, setPlaylists] = useState([]);
   const [artists, setArtists] = useState([]);
   const [online, setOnline] = useState(false);
@@ -16,8 +17,9 @@ export default function App() {
 
   // Shared audio
   const audioRef = useRef(null);
-  const loggedTimeRef = useRef(0);
-  const logIntervalRef = useRef(null);
+  const currentSongRef = useRef(null);
+  const lastTickRef = useRef(null);
+  const listenedRef = useRef(0);
   const shouldPlayRef = useRef(false);
   const resumePositionRef = useRef(null);
 
@@ -49,9 +51,27 @@ export default function App() {
     catch (err) { setError(`Failed to load songs: ${err.message}`); }
   }, []);
 
-  const refreshAnalytics = useCallback(async () => {
+  const refreshAnalytics = useCallback(async (forceRecs = false) => {
     setAnalyticsLoading(true);
-    try { const data = await getAnalytics(); setAnalytics(data); }
+    try {
+      const data = await getAnalytics();
+      if (forceRecs || !recommendationsRef.current || recommendationsRef.current.length === 0) {
+        const nextRecs = data?.recommendations || [];
+        // Preload & decode cover images before swapping DOM so cards never flash blank.
+        await Promise.all(
+          nextRecs
+            .filter(r => r?.cover_url)
+            .map(r => new Promise((resolve) => {
+              const img = new Image();
+              img.onload = () => (img.decode ? img.decode().catch(() => {}).finally(resolve) : resolve());
+              img.onerror = resolve;
+              img.src = `/api${r.cover_url}`;
+            }))
+        );
+        recommendationsRef.current = nextRecs;
+      }
+      setAnalytics(data ? { ...data, recommendations: recommendationsRef.current } : data);
+    }
     catch { /* not fatal */ }
     finally { setAnalyticsLoading(false); }
   }, []);
@@ -89,23 +109,36 @@ export default function App() {
     const onVisibility = () => {
       if (document.visibilityState === 'visible') onFocus();
     };
+    const onReopenFromTray = () => {
+      refreshAnalytics(true);
+    };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('spectrum:reopen-from-tray', onReopenFromTray);
     return () => {
       clearInterval(pingId);
       clearInterval(refreshId);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('spectrum:reopen-from-tray', onReopenFromTray);
     };
-  }, [checkOnline, refreshAll]);
+  }, [checkOnline, refreshAll, refreshAnalytics]);
 
   // ---- Audio controller ----
+
+  useEffect(() => {
+    currentSongRef.current = currentSong;
+  }, [currentSong]);
 
   useEffect(() => {
     if (!currentSong) { setAudioSrc(null); return; }
     let cancelled = false;
     getDownloadUrl(currentSong.id).then(url => {
-      if (!cancelled) { setAudioSrc(url); loggedTimeRef.current = 0; }
+      if (!cancelled) {
+        setAudioSrc(url);
+        listenedRef.current = 0;
+        lastTickRef.current = null;
+      }
     });
     return () => { cancelled = true; };
   }, [currentSong?.id]);
@@ -127,20 +160,43 @@ export default function App() {
     if (el) el.volume = volume;
   }, [volume]);
 
-  const sendLog = useCallback(() => {
-    if (!currentSong) return;
+  const flushListened = useCallback(() => {
+    const song = currentSongRef.current;
+    const secs = listenedRef.current;
+    listenedRef.current = 0;
+    lastTickRef.current = null;
+    if (!song || secs <= 0) return;
     const el = audioRef.current;
-    const elapsed = (el?.currentTime ?? 0) - loggedTimeRef.current;
-    if (elapsed >= 5) {
-      postPlaylog(currentSong.id, elapsed).catch(() => {});
-      loggedTimeRef.current = el?.currentTime ?? 0;
+    const dur = (el && isFinite(el.duration) && el.duration > 0 ? el.duration : song.duration) || 0;
+    const minSecs = dur > 0 ? Math.min(30, dur * 0.5) : 30;
+    if (secs >= minSecs) {
+      postPlaylog(song.id, secs).catch(() => {});
     }
-  }, [currentSong]);
+  }, []);
 
   useEffect(() => {
-    if (playing) logIntervalRef.current = setInterval(sendLog, 5000);
-    return () => clearInterval(logIntervalRef.current);
-  }, [playing, sendLog]);
+    window.addEventListener('beforeunload', flushListened);
+    return () => window.removeEventListener('beforeunload', flushListened);
+  }, [flushListened]);
+
+  const handleTimeUpdate = useCallback(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    const t = el.currentTime ?? 0;
+    setCurrentTime(t);
+    if (!el.paused) {
+      const prev = lastTickRef.current;
+      if (prev !== null) {
+        if (el.loop && prev - t > 5) {
+          flushListened();
+        } else {
+          const delta = t - prev;
+          if (delta > 0 && delta < 2) listenedRef.current += delta;
+        }
+      }
+      lastTickRef.current = t;
+    }
+  }, [flushListened]);
 
   // Persist resume state
   useEffect(() => {
@@ -190,6 +246,7 @@ export default function App() {
   }, [playing, audioSrc]);
 
   const audioSeek = useCallback((time) => {
+    lastTickRef.current = null;
     const el = audioRef.current;
     if (el) el.currentTime = time;
   }, []);
@@ -198,6 +255,7 @@ export default function App() {
 
   const playSong = useCallback((song, contextSongs = null) => {
     if (song?.is_blank) return;
+    flushListened();
     const list = contextSongs || songs;
     const idx = list.findIndex(s => s.id === song.id);
     setSourceList(list);
@@ -209,9 +267,10 @@ export default function App() {
       originalSourceRef.current = null;
     }
     shouldPlayRef.current = true;
-  }, [songs]);
+  }, [songs, flushListened]);
 
   const playNext = useCallback(() => {
+    flushListened();
     const queuedIdx = manualQueue.findIndex(s => !s.is_blank);
     if (queuedIdx >= 0) {
       const next = manualQueue[queuedIdx];
@@ -237,26 +296,27 @@ export default function App() {
       }
     }
     setPlaying(false);
-  }, [manualQueue, sourceIndex, sourceList, repeatMode]);
+  }, [manualQueue, sourceIndex, sourceList, repeatMode, flushListened]);
 
   const playPrevious = useCallback(() => {
     const el = audioRef.current;
-    if (el && el.currentTime > 3) { el.currentTime = 0; return; }
+    if (el && el.currentTime > 3) { lastTickRef.current = null; el.currentTime = 0; return; }
     for (let i = sourceIndex - 1; i >= 0; i--) {
       if (!sourceList[i].is_blank) {
+        flushListened();
         setSourceIndex(i);
         setCurrentSong(sourceList[i]);
         shouldPlayRef.current = true;
         return;
       }
     }
-  }, [sourceIndex, sourceList]);
+  }, [sourceIndex, sourceList, flushListened]);
 
   const handleSongEnd = useCallback(() => {
-    sendLog();
+    flushListened();
     if (repeatMode === 'song') return;
     playNext();
-  }, [sendLog, repeatMode, playNext]);
+  }, [flushListened, repeatMode, playNext]);
 
   const addToQueue = useCallback((song) => {
     if (song?.is_blank) return;
@@ -305,6 +365,7 @@ export default function App() {
   }, [sourceList, sourceIndex, currentSong]);
 
   const jumpToQueueIndex = useCallback((index, section) => {
+    flushListened();
     if (section === 'above') {
       setSourceIndex(index);
       setCurrentSong(sourceList[index]);
@@ -318,7 +379,7 @@ export default function App() {
       setCurrentSong(sourceList[actualIdx]);
     }
     shouldPlayRef.current = true;
-  }, [sourceList, sourceIndex, manualQueue]);
+  }, [sourceList, sourceIndex, manualQueue, flushListened]);
 
   // ---- Prop bundles ----
 
@@ -337,11 +398,11 @@ export default function App() {
       <audio
         ref={audioRef}
         src={audioSrc}
-        onTimeUpdate={() => setCurrentTime(audioRef.current?.currentTime ?? 0)}
+        onTimeUpdate={handleTimeUpdate}
         onLoadedMetadata={handleLoadedMetadata}
         onEnded={handleSongEnd}
         onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
+        onPause={() => { setPlaying(false); lastTickRef.current = null; }}
       />
 
       {error && <div className="error-banner">{error}</div>}
