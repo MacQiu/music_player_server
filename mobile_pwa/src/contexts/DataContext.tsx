@@ -58,6 +58,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   }, []);
   const [rawAnalytics, setRawAnalytics] = useState<Analytics | null>(null);
   const analyticsRef = useRef<Analytics | null>(null);
+  const recommendationsRef = useRef<any[] | null>(null);
+  const wasHiddenRef = useRef(false);
   const [queuedLogs, setQueuedLogs] = useState<PlaylogEntry[]>([]);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [playlists, setPlaylistsRaw] = useState<Playlist[]>([]);
@@ -208,14 +210,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   }, [setSongs]);
 
-  const refreshAnalytics = useCallback(async () => {
+  const refreshAnalytics = useCallback(async (forceRecs = false) => {
     if (!onlineRef.current) return;
     if (!analyticsRef.current) setAnalyticsLoading(true);
     try {
       const data = await getAnalytics();
-      setRawAnalytics(data);
-      analyticsRef.current = data;
-      kvSet(CACHE_ANALYTICS, data);
+      if (forceRecs || !recommendationsRef.current || recommendationsRef.current.length === 0) {
+        recommendationsRef.current = data?.recommendations || [];
+      }
+      const merged = data ? { ...data, recommendations: recommendationsRef.current } : data;
+      setRawAnalytics(merged);
+      analyticsRef.current = merged;
+      kvSet(CACHE_ANALYTICS, merged);
     } catch { }
     finally { setAnalyticsLoading(false); }
   }, []);
@@ -277,7 +283,18 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     checkOnline();
     const id = setInterval(checkOnline, 15000);
-    const onVisible = () => { if (document.visibilityState === 'visible') checkOnline(); };
+    const onVisible = async () => {
+      if (document.visibilityState === 'hidden') {
+        wasHiddenRef.current = true;
+        return;
+      }
+      const returnedFromBg = wasHiddenRef.current;
+      wasHiddenRef.current = false;
+      const isUp = await checkOnline();
+      if (isUp && returnedFromBg) {
+        refreshAnalytics(true);
+      }
+    };
     window.addEventListener('online', checkOnline as any);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
@@ -285,7 +302,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', checkOnline as any);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [checkOnline]);
+  }, [checkOnline, refreshAnalytics]);
 
   const loadPlaylist = useCallback(async (id: string): Promise<PlaylistDetail | null> => {
     if (onlineRef.current) {

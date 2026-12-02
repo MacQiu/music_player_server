@@ -263,11 +263,19 @@ function startStaticAndProxyServer(distDir, apiToken) {
   })
 }
 
+let hiddenToTray = false
+
 function showMainWindow() {
   if (!mainWin) return
   if (mainWin.isMinimized()) mainWin.restore()
   mainWin.show()
   mainWin.focus()
+  if (hiddenToTray) {
+    hiddenToTray = false
+    mainWin.webContents
+      .executeJavaScript("window.dispatchEvent(new CustomEvent('spectrum:reopen-from-tray'))")
+      .catch(() => {})
+  }
 }
 
 function createTray() {
@@ -316,6 +324,7 @@ function createWindow(startUrl) {
   win.on('close', (e) => {
     if (!isQuitting) {
       e.preventDefault()
+      hiddenToTray = true
       win.hide()
     }
   })
