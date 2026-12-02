@@ -3,7 +3,6 @@ import {
   IoCheckmarkCircle, IoCloseCircle, IoInformationCircle, IoSync, IoCloudDownload,
   IoRefresh, IoSettings, IoCloudUpload, IoDownload, IoServer,
 } from 'react-icons/io5';
-import CoverImage from '../components/CoverImage';
 import ScrollPage from '../components/ScrollPage';
 import { useData } from '../contexts/DataContext';
 import { useNav } from '../navigation/Navigator';
@@ -204,20 +203,6 @@ export default function SyncScreen() {
             </div>
           </button>
         </div>
-
-        {fetchResult?.ok && fetchResult.songs.length > 0 && (
-          <div className="song-preview">
-            {fetchResult.songs.slice(0, 8).map(s => (
-              <div key={s.id} className="song-preview-row">
-                <CoverImage coverUrl={s.cover_url} songId={s.id} size={32} />
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <div className="song-preview-title ellipsis">{s.title}</div>
-                  <div className="song-preview-artist ellipsis">{s.artist || 'Unknown'}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
 
         <div style={{ height: 120 }} />
       </div>

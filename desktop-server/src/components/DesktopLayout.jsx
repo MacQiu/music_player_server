@@ -3,10 +3,12 @@ import Sidebar from './Sidebar';
 import DesktopPlayer from './DesktopPlayer';
 import UploadModal from './UploadModal';
 import ServerModal from './ServerModal';
+import EditSongModal from './EditSongModal';
 import NowPlayingPanel from './NowPlayingPanel';
 import LyricsOverlay from './LyricsOverlay';
 import PlaylistView from './PlaylistView';
 import ArtistView from './ArtistView';
+import AlbumView from './AlbumView';
 import SearchView from './SearchView';
 import DesktopHome from '../pages/DesktopHome';
 import DesktopLibrary from '../pages/DesktopLibrary';
@@ -40,6 +42,7 @@ export default function DesktopLayout({
   const [viewHistory, setViewHistory] = useState([]);
   const [showUpload, setShowUpload] = useState(false);
   const [showServer, setShowServer] = useState(false);
+  const [editingSong, setEditingSong] = useState(null);
   const [rightPanel, setRightPanel] = useState(null);
   const [showLyrics, setShowLyrics] = useState(false);
   const [devMode, setDevMode] = useState(false);
@@ -92,17 +95,26 @@ export default function DesktopLayout({
     }
   }, [openArtistName, navigate, setOpenArtistName]);
 
-  const toggleDevMode = useCallback(() => setDevMode(v => !v), []);
+  const toggleDevMode = useCallback(() => {
+    setDevMode(prev => {
+      const next = !prev;
+      if (!next && viewRef.current?.page === 'dev') {
+        setView({ page: 'home' });
+      }
+      return next;
+    });
+  }, []);
 
   useEffect(() => {
     const handler = (e) => {
-      if (e.ctrlKey && e.shiftKey && e.key === 'D') {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.code === 'KeyD' || (e.key && e.key.toLowerCase() === 'd'))) {
         e.preventDefault();
+        e.stopPropagation();
         toggleDevMode();
       }
     };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+    window.addEventListener('keydown', handler, true);
+    return () => window.removeEventListener('keydown', handler, true);
   }, [toggleDevMode]);
 
   const handleOpenPlaylist = useCallback((id) => {
@@ -111,6 +123,10 @@ export default function DesktopLayout({
 
   const handleOpenArtist = useCallback((name) => {
     navigate({ page: 'artist', name });
+  }, [navigate]);
+
+  const handleOpenAlbum = useCallback((artistName, albumName) => {
+    navigate({ page: 'album', artistName, albumName });
   }, [navigate]);
 
   const toggleRightPanel = useCallback((mode) => {
@@ -144,7 +160,7 @@ export default function DesktopLayout({
           manualQueue={manualQueue} removeFromQueue={removeFromQueue}
           currentSong={currentSong}
           imgVersion={imgVersion} bumpImgVersion={bumpImgVersion}
-          devMode={devMode} />;
+          devMode={devMode} onEditSong={setEditingSong} />;
       case 'analytics':
         return <DesktopAnalytics analytics={analytics} />;
       case 'dev':
@@ -156,15 +172,25 @@ export default function DesktopLayout({
           currentSong={currentSong}
           refreshPlaylists={onRefreshPlaylists} refreshSongs={refreshSongs}
           imgVersion={imgVersion} bumpImgVersion={bumpImgVersion}
-          devMode={devMode} />;
+          devMode={devMode} onEditSong={setEditingSong} />;
       case 'artist':
         return <ArtistView artistName={view.name} onBack={goBack}
           songs={songs} artists={artists} playlists={playlists} playSong={playSong} addToQueue={addToQueue}
           manualQueue={manualQueue} removeFromQueue={removeFromQueue}
           currentSong={currentSong}
-          refreshArtists={refreshArtists} refreshSongs={refreshSongs} onOpenPlaylist={handleOpenPlaylist}
+          refreshArtists={refreshArtists} refreshSongs={refreshSongs}
+          onOpenPlaylist={handleOpenPlaylist} onOpenAlbum={handleOpenAlbum}
           imgVersion={imgVersion} bumpImgVersion={bumpImgVersion}
-          devMode={devMode} />;
+          devMode={devMode} onEditSong={setEditingSong}
+          onArtistRenamed={(newName) => setView({ page: 'artist', name: newName })} />;
+      case 'album':
+        return <AlbumView artistName={view.artistName} albumName={view.albumName}
+          onBack={goBack} onOpenArtist={handleOpenArtist}
+          songs={songs} playlists={playlists} playSong={playSong} addToQueue={addToQueue}
+          manualQueue={manualQueue} removeFromQueue={removeFromQueue}
+          currentSong={currentSong}
+          refreshSongs={refreshSongs} imgVersion={imgVersion} bumpImgVersion={bumpImgVersion}
+          devMode={devMode} onEditSong={setEditingSong} />;
       case 'search':
         return <SearchView songs={songs} artists={artists} playlists={playlists}
           onPlay={song => playSong(song, songs)} addToQueue={addToQueue}
@@ -203,6 +229,14 @@ export default function DesktopLayout({
           </button>
         </div>
         <div className="topbar__right">
+          {devMode && (
+            <button className={`topbar__btn ${view.page === 'dev' ? 'topbar__btn--active' : ''}`}
+              onClick={() => navigateTo('dev')} title="Dev Tools (Wrapped Test Data)">
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+                <path d="M22.7 19l-9.1-9.1c.9-2.3.4-5-1.5-6.9-2-2-5-2.4-7.4-1.3L9 6 6 9 1.6 4.7C.4 7.1.9 10.1 2.9 12.1c1.9 1.9 4.6 2.4 6.9 1.5l9.1 9.1c.4.4 1 .4 1.4 0l2.3-2.3c.5-.4.5-1.1.1-1.4z"/>
+              </svg>
+            </button>
+          )}
           <button className={`topbar__btn ${view.page === 'analytics' ? 'topbar__btn--active' : ''}`}
             onClick={() => navigateTo('analytics')} title="Analytics">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M5 9.2h3V19H5zM10.6 5h2.8v14h-2.8zm5.6 8H19v6h-2.8z"/></svg>
@@ -225,6 +259,7 @@ export default function DesktopLayout({
             onOpenPlaylist={handleOpenPlaylist}
             onOpenArtist={handleOpenArtist}
             devMode={devMode}
+            onToggleDevMode={toggleDevMode}
             collapsed={sidebarCollapsed}
             onToggleCollapse={() => setSidebarCollapsed(v => !v)}
             imgVersion={imgVersion}
@@ -280,6 +315,15 @@ export default function DesktopLayout({
 
       {showUpload && <UploadModal onClose={() => setShowUpload(false)} onUploaded={() => { refreshSongs(); refreshArtists?.(); bumpImgVersion(); }} songs={songs} />}
       {showServer && <ServerModal onClose={() => setShowServer(false)} online={online} devMode={devMode} onRefreshSongs={onRefreshSongs} onRefreshAnalytics={onRefreshAnalytics} />}
+      {editingSong && (
+        <EditSongModal
+          song={editingSong}
+          artists={artists}
+          songs={songs}
+          onClose={() => setEditingSong(null)}
+          onSaved={() => { refreshSongs(); refreshArtists?.(); onRefreshPlaylists?.(); }}
+        />
+      )}
     </div>
   );
 }

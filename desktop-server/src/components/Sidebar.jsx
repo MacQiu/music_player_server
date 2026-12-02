@@ -6,7 +6,7 @@ const isPlaybackPlaylist = (name) => /^Your \d{4} Playback$/.test(name);
 export default function Sidebar({
   view, navigateTo, playlists, artists, songs,
   onRefreshPlaylists, onOpenPlaylist, onOpenArtist,
-  devMode, collapsed, onToggleCollapse,
+  devMode, onToggleDevMode, collapsed, onToggleCollapse,
   imgVersion, currentSong,
 }) {
   const [filter, setFilter] = useState(null);
@@ -95,8 +95,13 @@ export default function Sidebar({
           </button>
         ))}
         {devMode && (
-          <button className={`sidebar__chip ${view.page === 'dev' ? 'sidebar__chip--active' : ''}`}
-            onClick={() => navigateTo('dev')}>Dev</button>
+          <button
+            className="sidebar__chip sidebar__chip--active"
+            onClick={() => onToggleDevMode?.()}
+            title="Click to exit Dev Mode"
+          >
+            Dev
+          </button>
         )}
       </div>
 

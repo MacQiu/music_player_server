@@ -17,7 +17,7 @@ export default function DesktopHome({
 
   const recentlyPlayed = useMemo(() => {
     const top = analytics?.top_songs ?? [];
-    return top.slice(0, 8).map((t) => {
+    return top.slice(0, 4).map((t) => {
       const song = songs.find((s) => s.id === t.id);
       return song || { ...t };
     });
@@ -63,7 +63,7 @@ export default function DesktopHome({
 
       {recentlyPlayed.length > 0 && (
         <div className="home-page__top-tracks">
-          {recentlyPlayed.slice(0, 8).map((s) => (
+          {recentlyPlayed.slice(0, 4).map((s) => (
             <HorizontalCard key={s.id}
               imgSrc={s.cover_url ? `/api${s.cover_url}${iv}` : null}
               title={s.title}
@@ -81,18 +81,18 @@ export default function DesktopHome({
         </section>
       )}
 
-      {artists.length > 0 && (
+      {recommendations.length > 0 && (
         <section className="home-page__section">
-          <SectionHeader title="Artists" />
+          <SectionHeader title="Recommended" />
           <div className="home-page__grid">
-            {artists.map((a) => (
-              <GridCard key={a.name}
-                imgSrc={a.image_url ? `/api${a.image_url}${iv}` : null}
-                title={a.name}
-                subtitle={`${a.song_count} song${a.song_count !== 1 ? 's' : ''}`}
-                round
-                onClick={() => onOpenArtist?.(a.name)}
-                placeholder="🎤"
+            {recommendations.map((r) => (
+              <GridCard key={r.id}
+                imgSrc={r.cover_url ? `/api${r.cover_url}${iv}` : null}
+                title={r.title}
+                subtitle={r.artist || 'Unknown'}
+                onClick={() => { const s = songs.find(x => x.id === r.id); if (s) onPlay(s); }}
+                onPlay={() => { const s = songs.find(x => x.id === r.id); if (s) onPlay(s); }}
+                placeholder="★"
               />
             ))}
           </div>
@@ -123,6 +123,24 @@ export default function DesktopHome({
         )}
       </section>
 
+      {artists.length > 0 && (
+        <section className="home-page__section">
+          <SectionHeader title="Artists" />
+          <div className="home-page__grid">
+            {artists.map((a) => (
+              <GridCard key={a.name}
+                imgSrc={a.image_url ? `/api${a.image_url}${iv}` : null}
+                title={a.name}
+                subtitle={`${a.song_count} song${a.song_count !== 1 ? 's' : ''}`}
+                round
+                onClick={() => onOpenArtist?.(a.name)}
+                placeholder="🎤"
+              />
+            ))}
+          </div>
+        </section>
+      )}
+
       {wrappedPlaylists.length > 0 && (
         <section className="home-page__section">
           <SectionHeader title="Wrapped" />
@@ -134,24 +152,6 @@ export default function DesktopHome({
                 subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
                 onClick={() => onOpenPlaylist(p.id)}
                 placeholder="🎁"
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {recommendations.length > 0 && (
-        <section className="home-page__section">
-          <SectionHeader title="Recommended" />
-          <div className="home-page__grid">
-            {recommendations.map((r) => (
-              <GridCard key={r.id}
-                imgSrc={r.cover_url ? `/api${r.cover_url}${iv}` : null}
-                title={r.title}
-                subtitle={r.artist || 'Unknown'}
-                onClick={() => { const s = songs.find(x => x.id === r.id); if (s) onPlay(s); }}
-                onPlay={() => { const s = songs.find(x => x.id === r.id); if (s) onPlay(s); }}
-                placeholder="★"
               />
             ))}
           </div>

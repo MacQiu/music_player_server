@@ -92,13 +92,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => { currentSongRef.current = currentSong; }, [currentSong]);
 
-  const flushListened = useCallback((force: boolean) => {
+  const flushListened = useCallback(() => {
     const song = currentSongRef.current;
     const secs = listenedRef.current;
-    if (!song) return;
-    if (secs >= 5 || (force && secs >= 1)) {
+    listenedRef.current = 0;
+    lastTickRef.current = null;
+    if (!song || secs <= 0) return;
+    const dur = (isFinite(audio.duration) && audio.duration > 0 ? audio.duration : song.duration) || 0;
+    const minSecs = dur > 0 ? Math.min(30, dur * 0.5) : 30;
+    if (secs >= minSecs) {
       enqueueLog(song.id, secs).catch(() => {});
-      listenedRef.current = 0;
     }
   }, []);
 
@@ -132,13 +135,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const onHide = () => {
-      if (document.visibilityState === 'hidden') { flushListened(true); saveResume(); }
+      if (document.visibilityState === 'hidden') saveResume();
+    };
+    const onPageHide = () => {
+      flushListened();
+      saveResume();
     };
     document.addEventListener('visibilitychange', onHide);
-    window.addEventListener('pagehide', saveResume);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
       document.removeEventListener('visibilitychange', onHide);
-      window.removeEventListener('pagehide', saveResume);
+      window.removeEventListener('pagehide', onPageHide);
     };
   }, [saveResume, flushListened]);
 
@@ -247,11 +254,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let lastPosUpdate = 0;
     let lastSave = 0;
-    const onPlay = () => setPlaying(true);
+    const onPlay = () => {
+      setPlaying(true);
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
+    };
     const onPause = () => {
       setPlaying(false);
+      if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
       lastTickRef.current = null;
-      flushListened(true);
       saveResume();
     };
     const onTime = () => {
@@ -260,11 +270,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!audio.paused) {
         const prev = lastTickRef.current;
         if (prev !== null) {
-          const delta = t - prev;
-          if (delta > 0 && delta < 2) listenedRef.current += delta;
+          if (audio.loop && prev - t > 5) {
+            flushListened();
+          } else {
+            const delta = t - prev;
+            if (delta > 0 && delta < 2) listenedRef.current += delta;
+          }
         }
         lastTickRef.current = t;
-        if (listenedRef.current >= 5) flushListened(false);
       }
       const now = Date.now();
       if (now - lastPosUpdate > 5000) { lastPosUpdate = now; updatePositionState(); }
@@ -279,7 +292,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       updatePositionState();
     };
     const onEnded = () => {
-      flushListened(true);
+      flushListened();
       handleSongEndRef.current();
     };
     const onError = () => {
@@ -402,7 +415,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (song?.is_blank) return;
     const list = contextSongs || sourceList;
     const idx = list.findIndex(s => s.id === song.id);
-    flushListened(true);
+    flushListened();
     failStreakRef.current = 0;
     setSourceList(list.length ? list : [song]);
     setSourceIndex(idx >= 0 ? idx : 0);
@@ -456,7 +469,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (!sourceList[i].is_blank) { prevIdx = i; break; }
     }
     if (prevIdx >= 0) {
-      flushListened(true);
+      flushListened();
       setSourceIndex(prevIdx);
       shouldPlayRef.current = true;
       setCurrentSong(sourceList[prevIdx]);
@@ -466,7 +479,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [sourceIndex, sourceList, seek, flushListened]);
 
   const playNext = useCallback(() => {
-    flushListened(true);
+    flushListened();
     failStreakRef.current = 0;
     playNextInner();
   }, [playNextInner, flushListened]);
@@ -518,7 +531,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   }, [sourceList, sourceIndex, currentSong]);
 
   const jumpToQueueIndex = useCallback((index: number, section: 'above' | 'manual' | 'below') => {
-    flushListened(true);
+    flushListened();
     failStreakRef.current = 0;
     shouldPlayRef.current = true;
     if (section === 'above') {
@@ -545,8 +558,25 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const set = (action: MediaSessionAction, handler: MediaSessionActionHandler | null) => {
       try { ms.setActionHandler(action, handler); } catch { }
     };
-    set('play', () => { if (audio.paused) actionsRef.current.toggle(); });
-    set('pause', () => { if (!audio.paused) actionsRef.current.toggle(); });
+    set('play', () => {
+      const song = currentSongRef.current;
+      if (!song) return;
+      shouldPlayRef.current = true;
+      unlockedRef.current = true;
+      if (audio.getAttribute('src') && audio.src !== SILENT_WAV) {
+        audio.play().catch(() => {});
+      } else {
+        actionsRef.current.toggle();
+      }
+    });
+    set('pause', () => {
+      shouldPlayRef.current = false;
+      audio.pause();
+    });
+    set('stop', () => {
+      shouldPlayRef.current = false;
+      audio.pause();
+    });
     set('previoustrack', () => actionsRef.current.playPrevious());
     set('nexttrack', () => actionsRef.current.playNext());
     set('seekto', (d) => { if (d.seekTime != null) actionsRef.current.seek(d.seekTime); });

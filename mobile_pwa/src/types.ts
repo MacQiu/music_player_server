@@ -8,6 +8,7 @@ export interface Song {
   cover_path?: string;
   cover_url?: string | null;
   sort_order?: number;
+  album_track_order?: number | null;
   downloaded?: number;
   is_blank?: number | boolean;
   date_added?: string;

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   IoChevronDown, IoPlaySkipBack, IoPlaySkipForward, IoPlay, IoPause,
   IoShuffle, IoMusicalNote, IoList, IoRepeat, IoEllipsisHorizontal,
-  IoMusicalNotes, IoDownload, IoTrashOutline,
+  IoMusicalNotes, IoDownload, IoTrashOutline, IoCreateOutline,
 } from 'react-icons/io5';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useData } from '../contexts/DataContext';
@@ -10,6 +10,8 @@ import { useNav } from '../navigation/Navigator';
 import { useCachedImage } from '../hooks/useCachedImage';
 import Sheet, { SheetDivider, SheetItem } from '../components/Sheet';
 import AddToPlaylistOverlay from '../components/AddToPlaylistOverlay';
+import EditSongSheet from '../components/EditSongSheet';
+import MarqueeText from '../components/MarqueeText';
 import { fmtClock } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { Song } from '../types';
@@ -35,9 +37,10 @@ export default function PlayerScreen() {
     toggle, seek, playNext, playPrevious, addToQueue,
     repeatMode, shuffleEnabled, toggleRepeat, toggleShuffle,
   } = usePlayer();
-  const { songs, downloadSongs, removeDownloads } = useData();
+  const { songs, online, downloadSongs, removeDownloads } = useData();
   const [menuOpen, setMenuOpen] = useState(false);
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
+  const [editSong, setEditSong] = useState<Song | null>(null);
   const { w, h } = useViewport();
   const maxPan = Math.max(h - w, 0);
 
@@ -87,12 +90,13 @@ export default function PlayerScreen() {
   const [dragX, setDragX] = useState(0);
 
   const onPointerDown = (e: React.PointerEvent) => {
+    if (menuOpen || playlistSong || editSong) return;
     if ((e.target as HTMLElement).closest('input, button')) return;
     dragStart.current = { x: e.clientX, y: e.clientY };
     dragAxis.current = null;
   };
   const onPointerMove = (e: React.PointerEvent) => {
-    if (!dragStart.current) return;
+    if (menuOpen || playlistSong || editSong || !dragStart.current) return;
     const dx = e.clientX - dragStart.current.x;
     const dy = e.clientY - dragStart.current.y;
     if (!dragAxis.current) {
@@ -191,8 +195,15 @@ export default function PlayerScreen() {
         <div className="spacer" />
 
         <div className="player-info">
-          <div className="player-title ellipsis">{currentSong.title}</div>
-          <div className="player-artist ellipsis">{currentSong.artist || 'Unknown Artist'}</div>
+          <div className={`player-pill ${showPanning ? 'bg' : ''}`}>
+            <MarqueeText text={currentSong.title} className="player-title" />
+          </div>
+          <div className={`player-pill ${showPanning ? 'bg' : ''}`}>
+            <MarqueeText
+              text={`${currentSong.artist || 'Unknown Artist'}${currentSong.album ? ` \u00B7 ${currentSong.album}` : ''}`}
+              className="player-artist"
+            />
+          </div>
         </div>
         {playbackError && <div className="player-error">{playbackError}</div>}
 
@@ -267,6 +278,12 @@ export default function PlayerScreen() {
           setMenuOpen(false);
           setPlaylistSong(liveSong);
         }} />
+        {online && (
+          <SheetItem icon={<IoCreateOutline size={20} />} label="Edit Song Info" onClick={() => {
+            setMenuOpen(false);
+            setEditSong(liveSong);
+          }} />
+        )}
         {!liveSong.is_blank && (
           liveSong.downloaded ? (
             <SheetItem icon={<IoTrashOutline size={20} />} label="Delete Local Download" color={Colors.danger} onClick={() => {
@@ -285,6 +302,7 @@ export default function PlayerScreen() {
       </Sheet>
 
       <AddToPlaylistOverlay song={playlistSong} onClose={() => setPlaylistSong(null)} />
+      <EditSongSheet song={editSong} onClose={() => setEditSong(null)} />
     </div>
   );
 }

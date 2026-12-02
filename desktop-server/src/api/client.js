@@ -46,6 +46,10 @@ export async function attachSongAudio(songId, file) {
   return request('POST', `/songs/${songId}/audio`, { body: form, isFormData: true });
 }
 
+export async function removeSongAudio(songId) {
+  return request('DELETE', `/songs/${songId}/audio`);
+}
+
 export async function createBlankSong(metadata = {}, coverFile = null) {
   const form = new FormData();
   if (metadata.title) form.append('title', metadata.title);
@@ -59,8 +63,16 @@ export async function reorderLibrary(songIds) {
   return request('PUT', '/songs/order', { body: { song_ids: songIds } });
 }
 
+export async function reorderAlbumSongs(songIds) {
+  return request('PUT', '/songs/album-order', { body: { song_ids: songIds } });
+}
+
 export async function deleteSong(songId) {
   return request('DELETE', `/songs/${songId}`);
+}
+
+export async function updateSong(songId, { title, artist, album }) {
+  return request('PUT', `/songs/${songId}`, { body: { title, artist, album } });
 }
 
 export async function getDownloadUrl(songId) {
@@ -108,6 +120,18 @@ export async function updateArtistPosition(name, imagePosition) {
 export async function updateArtistAlbumOrder(name, albumOrder) {
   return request('PUT', `/artists/${encodeURIComponent(name)}/album-order`, {
     body: { album_order: albumOrder },
+  });
+}
+
+export async function renameArtist(oldName, newName) {
+  return request('PUT', `/artists/${encodeURIComponent(oldName)}`, {
+    body: { name: newName },
+  });
+}
+
+export async function renameArtistAlbum(artistName, oldAlbum, newAlbum) {
+  return request('PUT', `/artists/${encodeURIComponent(artistName)}/albums`, {
+    body: { old_album: oldAlbum, new_album: newAlbum },
   });
 }
 
@@ -184,8 +208,8 @@ export async function getPairingInfo() {
   return request('GET', '/admin/pairing-info');
 }
 
-export async function exportLibrary() {
-  const res = await fetch(`${BASE}/admin/export`);
+async function downloadExport(includeStats, filename) {
+  const res = await fetch(`${BASE}/admin/export?include_stats=${includeStats ? '1' : '0'}`);
   if (!res.ok) {
     const data = await res.json().catch(() => null);
     throw new Error(data?.error || `Export failed (${res.status})`);
@@ -194,11 +218,19 @@ export async function exportLibrary() {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'spectrum-library.zip';
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
+}
+
+export async function exportLibrary() {
+  return downloadExport(false, 'spectrum-library.zip');
+}
+
+export async function exportData() {
+  return downloadExport(true, 'spectrum-data.zip');
 }
 
 export async function importLibrary(file) {

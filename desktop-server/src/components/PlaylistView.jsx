@@ -8,7 +8,7 @@ export default function PlaylistView({
   playlistId, onBack, songs, playlists = [], playSong, addToQueue,
   manualQueue, removeFromQueue,
   currentSong, refreshPlaylists, refreshSongs, imgVersion, bumpImgVersion,
-  devMode = false,
+  devMode = false, onEditSong,
 }) {
   const [playlist, setPlaylist] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -112,7 +112,7 @@ export default function PlaylistView({
   };
   const handlePvDragEnd = () => { setPvDragIdx(null); setPvDragOverIdx(null); };
 
-  const { openPicker, input: audioInput } = useAttachAudio(async () => {
+  const { openPicker, removeAudio, input: audioInput } = useAttachAudio(async () => {
     await fetchPlaylist();
     refreshSongs?.();
   });
@@ -330,6 +330,8 @@ export default function PlaylistView({
         inQueue={!!contextMenu && manualQueue?.some(s => s.id === contextMenu.song.id)}
         onSetCover={handleSetCover}
         onAddAudio={(songId) => { setContextMenu(null); openPicker(songId); }}
+        onRemoveAudio={(song) => { setContextMenu(null); removeAudio(song); }}
+        onEditSong={onEditSong}
         playlists={playlists}
         onAddToPlaylist={handleAddToPlaylist}
         devMode={devMode}
