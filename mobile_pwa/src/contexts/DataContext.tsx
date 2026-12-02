@@ -3,8 +3,8 @@ import {
   getSongs, getAnalytics, getPlaylists, getArtists, ping, getPlaylist,
   getWrappedAnalytics, toggleDownload, getBaseUrl,
 } from '../api/client';
-import { kvGet, kvSet } from '../storage/db';
-import { flushAll } from '../storage/playlogQueue';
+import { kvGet, kvSet, type PlaylogEntry } from '../storage/db';
+import { flushAll, getQueuedLogs, subscribePlaylogs } from '../storage/playlogQueue';
 import {
   initSongStorage, getDownloadedIds, subscribeDownloads,
   downloadSong, deleteSongLocal, syncDownloadedSongs,
@@ -56,8 +56,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     setSongsRaw(list);
     kvSet(CACHE_SONGS, list);
   }, []);
-  const [analytics, setAnalytics] = useState<Analytics | null>(null);
+  const [rawAnalytics, setRawAnalytics] = useState<Analytics | null>(null);
   const analyticsRef = useRef<Analytics | null>(null);
+  const [queuedLogs, setQueuedLogs] = useState<PlaylogEntry[]>([]);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [playlists, setPlaylistsRaw] = useState<Playlist[]>([]);
   const [artists, setArtistsRaw] = useState<Artist[]>([]);
@@ -76,10 +77,109 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return subscribeDownloads(() => setDownloadVersion(v => v + 1));
   }, []);
 
+  // Track queued offline playlogs so analytics and play counts update live while offline.
+  useEffect(() => {
+    const reload = () => { getQueuedLogs().then(setQueuedLogs).catch(() => {}); };
+    reload();
+    return subscribePlaylogs(reload);
+  }, []);
+
   const songs = useMemo(() => {
     const ids = getDownloadedIds();
-    return rawSongs.map(s => ({ ...s, downloaded: ids.has(s.id) ? 1 : 0 }));
-  }, [rawSongs, downloadVersion]);
+    const pendingBySong = new Map<string, { count: number; time: number }>();
+    for (const log of queuedLogs) {
+      const prev = pendingBySong.get(log.song_id) || { count: 0, time: 0 };
+      prev.count += 1;
+      prev.time += log.duration || 0;
+      pendingBySong.set(log.song_id, prev);
+    }
+    return rawSongs.map(s => {
+      const extra = pendingBySong.get(s.id);
+      return {
+        ...s,
+        downloaded: ids.has(s.id) ? 1 : 0,
+        play_count: (s.play_count || 0) + (extra?.count || 0),
+        total_time: (s.total_time || 0) + (extra?.time || 0),
+      };
+    });
+  }, [rawSongs, downloadVersion, queuedLogs]);
+
+  const analytics = useMemo<Analytics | null>(() => {
+    if (!rawAnalytics && queuedLogs.length === 0) return null;
+    const base: Analytics = rawAnalytics || {
+      top_songs: [],
+      top_artists: [],
+      total_listening_time: 0,
+      total_plays: 0,
+      recommendations: [],
+      play_history: [],
+    };
+    if (queuedLogs.length === 0) return base;
+
+    const songLookup = new Map(rawSongs.map(s => [s.id, s]));
+    const songMap = new Map<string, any>();
+    for (const s of base.top_songs || []) {
+      songMap.set(s.id, { ...s });
+    }
+    const artistMap = new Map<string, any>();
+    for (const a of base.top_artists || []) {
+      artistMap.set(a.artist, { ...a });
+    }
+    const historyMap = new Map<string, any>();
+    for (const h of base.play_history || []) {
+      historyMap.set(h.day, { ...h });
+    }
+
+    let extraPlays = 0;
+    let extraTime = 0;
+    for (const log of queuedLogs) {
+      const dur = log.duration || 0;
+      extraPlays += 1;
+      extraTime += dur;
+      const meta = songLookup.get(log.song_id);
+
+      const curSong = songMap.get(log.song_id) || {
+        id: log.song_id,
+        title: meta?.title || 'Unknown',
+        artist: meta?.artist || null,
+        cover_url: meta?.cover_url || null,
+        play_count: 0,
+        total_time: 0,
+      };
+      curSong.play_count = (curSong.play_count || 0) + 1;
+      curSong.total_time = (curSong.total_time || 0) + dur;
+      songMap.set(log.song_id, curSong);
+
+      const artistName = meta?.artist || curSong.artist;
+      if (artistName) {
+        const curArtist = artistMap.get(artistName) || {
+          artist: artistName,
+          play_count: 0,
+          total_time: 0,
+        };
+        curArtist.play_count = (curArtist.play_count || 0) + 1;
+        curArtist.total_time = (curArtist.total_time || 0) + dur;
+        artistMap.set(artistName, curArtist);
+      }
+
+      const day = (log.timestamp || '').slice(0, 10);
+      if (day) {
+        const curDay = historyMap.get(day) || { day, plays: 0, total_time: 0 };
+        curDay.plays = (curDay.plays || 0) + 1;
+        curDay.total_time = (curDay.total_time || 0) + dur;
+        historyMap.set(day, curDay);
+      }
+    }
+
+    return {
+      ...base,
+      total_plays: (base.total_plays || 0) + extraPlays,
+      total_listening_time: (base.total_listening_time || 0) + extraTime,
+      top_songs: [...songMap.values()].sort((a, b) => (b.play_count || 0) - (a.play_count || 0)),
+      top_artists: [...artistMap.values()].sort((a, b) => (b.play_count || 0) - (a.play_count || 0)),
+      play_history: [...historyMap.values()].sort((a, b) => String(a.day).localeCompare(String(b.day))),
+    };
+  }, [rawAnalytics, queuedLogs, rawSongs]);
 
   // Load cached data on launch
   useEffect(() => {
@@ -93,7 +193,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setSongsRaw(prev => (prev.length === 0 && cs ? cs : prev));
       setPlaylistsRaw(prev => (prev.length === 0 && cp ? cp : prev));
       setArtistsRaw(prev => (prev.length === 0 && ca ? ca : prev));
-      if (can && !analyticsRef.current) { setAnalytics(can); analyticsRef.current = can; }
+      if (can && !analyticsRef.current) { setRawAnalytics(can); analyticsRef.current = can; }
     })();
   }, []);
 
@@ -113,7 +213,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     if (!analyticsRef.current) setAnalyticsLoading(true);
     try {
       const data = await getAnalytics();
-      setAnalytics(data);
+      setRawAnalytics(data);
       analyticsRef.current = data;
       kvSet(CACHE_ANALYTICS, data);
     } catch { }

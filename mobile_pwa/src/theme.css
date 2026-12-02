@@ -344,6 +344,10 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .modal-layer.docked {
   position: absolute;
 }
+.modal-layer.tab-hidden {
+  visibility: hidden;
+  pointer-events: none;
+}
 .modal-layer.dismissing,
 .modal-layer.dismissing.closing {
   animation: none;
@@ -541,9 +545,46 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .player-cover { width: calc(100vw - 80px); height: calc(100vw - 80px); max-width: 420px; max-height: 420px; border-radius: var(--radius-md); overflow: hidden; }
 .player-cover img { width: 100%; height: 100%; object-fit: cover; }
 .player-cover-blank { width: 100%; height: 100%; background: var(--surface2); display: flex; align-items: center; justify-content: center; font-size: 64px; color: var(--text-muted); }
-.player-info { text-align: center; padding: 0 var(--sp-xl); margin-bottom: var(--sp-sm); }
+.player-info {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+  padding: 0 20px;
+  margin-bottom: var(--sp-sm);
+  max-width: 100%;
+}
+.player-pill {
+  max-width: 100%;
+  padding: 4px 14px;
+  border-radius: 12px;
+  background: transparent;
+}
+.player-pill.bg {
+  background: rgba(0, 0, 0, 0.55);
+}
+.marquee-wrap {
+  overflow: hidden;
+  white-space: nowrap;
+  display: block;
+  max-width: 100%;
+}
+.marquee-track {
+  display: inline-block;
+  white-space: nowrap;
+}
+.marquee-wrap.marquee-active .marquee-track {
+  animation: marquee-slide var(--marquee-dur, 8s) linear infinite;
+}
+@keyframes marquee-slide {
+  0%, 18% { transform: translateX(0); }
+  78%, 92% { transform: translateX(var(--marquee-shift, 0px)); }
+  99.99% { transform: translateX(var(--marquee-shift, 0px)); }
+  100% { transform: translateX(0); }
+}
 .player-title { font-size: var(--fs-title); font-weight: 700; }
-.player-artist { font-size: var(--fs-lg); color: rgba(255, 255, 255, 0.6); margin-top: var(--sp-xs); }
+.player-artist { font-size: var(--fs-lg); color: rgba(255, 255, 255, 0.6); }
 .player-error { text-align: center; color: var(--danger); font-size: var(--fs-sm); padding: 0 var(--sp-xl) var(--sp-sm); }
 .seek-area { padding: 0 var(--sp-xl); }
 .times { display: flex; justify-content: space-between; font-size: 11px; color: rgba(255, 255, 255, 0.5); margin-top: -4px; }

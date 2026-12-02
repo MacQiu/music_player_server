@@ -1,5 +1,5 @@
 import { useState, useRef, useMemo, useCallback } from 'react';
-import { deleteSong, addSongToPlaylist, uploadCover, attachSongAudio, reorderLibrary } from '../api/client';
+import { deleteSong, addSongToPlaylist, uploadCover, attachSongAudio, removeSongAudio, reorderLibrary } from '../api/client';
 import SongView, { TableHeader } from '../components/SongView';
 import SongContextMenu from '../components/SongContextMenu';
 
@@ -20,7 +20,7 @@ function sortSongs(list, field, dir) {
 export default function DesktopLibrary({
   songs, onPlay, addToQueue, onRefreshSongs, playlists,
   manualQueue, removeFromQueue, currentSong,
-  imgVersion, bumpImgVersion, devMode = false,
+  imgVersion, bumpImgVersion, devMode = false, onEditSong,
 }) {
   const [search, setSearch] = useState('');
   const [contextMenu, setContextMenu] = useState(null);
@@ -125,6 +125,18 @@ export default function DesktopLibrary({
     setTimeout(() => audioInputRef.current?.click(), 0);
   };
 
+  const handleRemoveAudio = async (song) => {
+    closeContext();
+    if (!song?.id) return;
+    if (!window.confirm(`Remove audio from "${song.title}"? The track will become a blank placeholder.`)) return;
+    try {
+      await removeSongAudio(song.id);
+      onRefreshSongs();
+    } catch (err) {
+      alert(`Could not remove audio: ${err.message}`);
+    }
+  };
+
   const handleAudioFile = async (e) => {
     const file = e.target.files?.[0];
     if (!file || !audioSongId) return;
@@ -205,6 +217,8 @@ export default function DesktopLibrary({
         inQueue={contextMenu ? isInManualQueue(contextMenu.song.id) : false}
         onSetCover={handleSetCover}
         onAddAudio={handleAddAudio}
+        onRemoveAudio={handleRemoveAudio}
+        onEditSong={onEditSong}
         playlists={playlists}
         onAddToPlaylist={handleAddToPlaylist}
         devMode={devMode}

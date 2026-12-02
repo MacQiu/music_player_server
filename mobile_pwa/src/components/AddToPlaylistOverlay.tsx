@@ -362,11 +362,17 @@ export default function AddToPlaylistOverlay({ song, onClose, onChanged }: Props
     </button>
   );
 
+  const stopPointer = (e: React.SyntheticEvent) => e.stopPropagation();
+
   return createPortal(
     <div
       className={`sheet-backdrop ${closing ? 'closing' : ''}`}
       style={{ zIndex: 900, alignItems: 'flex-end' }}
       onClick={onClose}
+      onPointerDown={stopPointer}
+      onPointerMove={stopPointer}
+      onPointerUp={stopPointer}
+      onPointerCancel={stopPointer}
     >
       <div
         ref={sheetRef}

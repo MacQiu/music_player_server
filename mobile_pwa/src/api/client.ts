@@ -110,6 +110,10 @@ export async function deleteSong(songId: string) {
   return request('DELETE', `/songs/${songId}`);
 }
 
+export async function updateSong(songId: string, data: { title?: string; artist?: string; album?: string }) {
+  return request('PUT', `/songs/${songId}`, { body: data });
+}
+
 export function getDownloadUrl(songId: string): string {
   return withTokenParam(`${_baseUrl}/download/${songId}`);
 }
@@ -144,6 +148,16 @@ export async function uploadArtistImage(name: string, image: File) {
   const form = new FormData();
   form.append('image', image, image.name);
   return request('POST', `/artists/${encodeURIComponent(name)}/image`, { body: form, isFormData: true });
+}
+
+export async function renameArtist(oldName: string, newName: string) {
+  return request('PUT', `/artists/${encodeURIComponent(oldName)}`, { body: { name: newName } });
+}
+
+export async function renameArtistAlbum(artistName: string, oldAlbum: string, newAlbum: string) {
+  return request('PUT', `/artists/${encodeURIComponent(artistName)}/albums`, {
+    body: { old_album: oldAlbum, new_album: newAlbum },
+  });
 }
 
 // ---- Playlists ----

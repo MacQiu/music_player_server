@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { uploadArtistImage, uploadCover, addSongToPlaylist, updateArtistAlbumOrder } from '../api/client';
+import {
+  uploadArtistImage, uploadCover, addSongToPlaylist,
+  updateArtistAlbumOrder, renameArtist, renameArtistAlbum,
+} from '../api/client';
 import SongView from './SongView';
 import GridCard, { SectionHeader } from './GridCard';
 import SongContextMenu from './SongContextMenu';
@@ -8,8 +11,8 @@ import { useAttachAudio } from './useAttachAudio';
 export default function ArtistView({
   artistName, onBack, songs, artists, playlists = [], playSong, addToQueue,
   manualQueue, removeFromQueue,
-  currentSong, refreshArtists, refreshSongs, onOpenPlaylist,
-  imgVersion, bumpImgVersion, devMode = false,
+  currentSong, refreshArtists, refreshSongs, onOpenPlaylist, onOpenAlbum,
+  imgVersion, bumpImgVersion, devMode = false, onEditSong, onArtistRenamed,
 }) {
   const artist = artists.find(a => a.name === artistName);
   const artistSongs = useMemo(() => songs.filter(s => s.artist === artistName), [songs, artistName]);
@@ -19,12 +22,32 @@ export default function ArtistView({
   const [uploading, setUploading] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [contextMenu, setContextMenu] = useState(null);
+  const [albumMenu, setAlbumMenu] = useState(null);
+  const albumMenuRef = useRef(null);
   const [localAlbumOrder, setLocalAlbumOrder] = useState(null);
   const [dragAlbumIdx, setDragAlbumIdx] = useState(null);
-  const { openPicker, input: audioInput } = useAttachAudio(() => refreshSongs?.());
+  const [editingArtist, setEditingArtist] = useState(false);
+  const [artistInput, setArtistInput] = useState(artistName);
+  const { openPicker, removeAudio, input: audioInput } = useAttachAudio(() => refreshSongs?.());
+
+  useEffect(() => {
+    if (!albumMenu) return;
+    const onDown = (e) => {
+      if (albumMenuRef.current && !albumMenuRef.current.contains(e.target)) setAlbumMenu(null);
+    };
+    const onKey = (e) => { if (e.key === 'Escape') setAlbumMenu(null); };
+    window.addEventListener('mousedown', onDown, true);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown, true);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [albumMenu]);
 
   useEffect(() => {
     setLocalAlbumOrder(null);
+    setEditingArtist(false);
+    setArtistInput(artistName);
   }, [artistName, artist?.album_order]);
 
   const iv = imgVersion ? `?v=${imgVersion}` : '';
@@ -38,6 +61,13 @@ export default function ArtistView({
       if (!map[album].cover && s.cover_url) map[album].cover = s.cover_url;
     });
     const list = Object.values(map);
+    list.forEach(a => {
+      a.songs.sort((x, y) => {
+        const ox = x.album_track_order ?? Number.MAX_SAFE_INTEGER;
+        const oy = y.album_track_order ?? Number.MAX_SAFE_INTEGER;
+        return ox - oy;
+      });
+    });
     const savedOrder = localAlbumOrder ?? artist?.album_order;
     if (Array.isArray(savedOrder) && savedOrder.length > 0) {
       const rank = new Map(savedOrder.map((name, i) => [name, i]));
@@ -64,6 +94,33 @@ export default function ArtistView({
     const [moved] = names.splice(fromIdx, 1);
     names.splice(toIdx, 0, moved);
     saveAlbumOrder(names);
+  };
+
+  const handleRenameArtist = async () => {
+    const trimmed = artistInput.trim();
+    setEditingArtist(false);
+    if (!trimmed || trimmed === artistName) {
+      setArtistInput(artistName);
+      return;
+    }
+    try {
+      await renameArtist(artistName, trimmed);
+      await Promise.all([refreshSongs?.(), refreshArtists?.()]);
+      onArtistRenamed?.(trimmed);
+    } catch {
+      setArtistInput(artistName);
+    }
+  };
+
+  const handleRenameAlbum = async (oldAlbum) => {
+    const next = window.prompt('Rename album (updates all songs in this album):', oldAlbum === 'Unknown Album' ? '' : oldAlbum);
+    if (next === null) return;
+    const trimmed = next.trim();
+    if (trimmed === oldAlbum) return;
+    try {
+      await renameArtistAlbum(artistName, oldAlbum, trimmed);
+      await Promise.all([refreshSongs?.(), refreshArtists?.()]);
+    } catch { /* ignore */ }
   };
 
   const handleImageUpload = async (e) => {
@@ -142,7 +199,28 @@ export default function ArtistView({
           <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg>
         </button>
         <div className="av__hero-bottom">
-          <h1 className="av__artist-name">{artistName}</h1>
+          {editingArtist ? (
+            <input
+              className="pv__name-input"
+              value={artistInput}
+              autoFocus
+              onChange={e => setArtistInput(e.target.value)}
+              onKeyDown={e => {
+                if (e.key === 'Enter') handleRenameArtist();
+                if (e.key === 'Escape') { setArtistInput(artistName); setEditingArtist(false); }
+              }}
+              onBlur={handleRenameArtist}
+            />
+          ) : (
+            <h1
+              className="av__artist-name"
+              onClick={() => setEditingArtist(true)}
+              title="Click to rename artist"
+              style={{ cursor: 'pointer' }}
+            >
+              {artistName}
+            </h1>
+          )}
           <div className="av__artist-stats">{artistSongs.length} song{artistSongs.length !== 1 ? 's' : ''}</div>
         </div>
 
@@ -193,11 +271,11 @@ export default function ArtistView({
           )}
         </section>
 
-        {albumGroups.length > 1 && (
+        {albumGroups.length > 0 && (
           <section className="av__section">
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem' }}>
               <SectionHeader title="Discography" />
-              {devMode && (
+              {devMode && albumGroups.length > 1 && (
                 <span style={{ fontSize: '0.78rem', color: '#f5a623', opacity: 0.9 }}>
                   Dev Mode: Drag cards or use ← / → to reorder
                 </span>
@@ -207,7 +285,7 @@ export default function ArtistView({
               {albumGroups.map((album, idx) => (
                 <div
                   key={album.name}
-                  draggable={devMode}
+                  draggable={devMode && albumGroups.length > 1}
                   onDragStart={devMode ? () => setDragAlbumIdx(idx) : undefined}
                   onDragOver={devMode ? (e) => e.preventDefault() : undefined}
                   onDrop={devMode ? (e) => {
@@ -216,24 +294,28 @@ export default function ArtistView({
                     setDragAlbumIdx(null);
                   } : undefined}
                   onDragEnd={devMode ? () => setDragAlbumIdx(null) : undefined}
-                  style={devMode ? {
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setContextMenu(null);
+                    setAlbumMenu({ x: e.clientX, y: e.clientY, album });
+                  }}
+                  style={{
                     position: 'relative',
-                    cursor: 'grab',
+                    cursor: devMode && albumGroups.length > 1 ? 'grab' : undefined,
                     opacity: dragAlbumIdx === idx ? 0.5 : 1,
-                  } : undefined}
+                  }}
                 >
                   <GridCard
                     imgSrc={album.cover ? `/api${album.cover}${iv}` : null}
                     title={album.name}
                     subtitle={`${album.songs.length} song${album.songs.length !== 1 ? 's' : ''}`}
-                    onClick={() => {
-                      if (album.songs.length) playSong(album.songs[0], album.songs);
-                    }}
+                    onClick={() => onOpenAlbum?.(artistName, album.name)}
                     onPlay={() => {
                       if (album.songs.length) playSong(album.songs[0], album.songs);
                     }}
                   />
-                  {devMode && (
+                  {devMode && albumGroups.length > 1 && (
                     <div
                       onClick={(e) => e.stopPropagation()}
                       style={{
@@ -270,6 +352,25 @@ export default function ArtistView({
         )}
       </div>
 
+      {albumMenu && (
+        <div
+          ref={albumMenuRef}
+          className="context-menu"
+          style={{ top: albumMenu.y, left: albumMenu.x }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button onClick={() => { const a = albumMenu.album; setAlbumMenu(null); onOpenAlbum?.(artistName, a.name); }}>
+            Open Album
+          </button>
+          <button onClick={() => { const a = albumMenu.album; setAlbumMenu(null); if (a.songs.length) playSong(a.songs[0], a.songs); }}>
+            Play Album
+          </button>
+          <button onClick={() => { const a = albumMenu.album; setAlbumMenu(null); handleRenameAlbum(a.name); }}>
+            Rename Album
+          </button>
+        </div>
+      )}
+
       <SongContextMenu
         menu={contextMenu}
         onClose={() => setContextMenu(null)}
@@ -279,6 +380,8 @@ export default function ArtistView({
         inQueue={!!contextMenu && manualQueue?.some(s => s.id === contextMenu.song.id)}
         onSetCover={handleSetCover}
         onAddAudio={(songId) => { setContextMenu(null); openPicker(songId); }}
+        onRemoveAudio={(song) => { setContextMenu(null); removeAudio(song); }}
+        onEditSong={onEditSong}
         playlists={playlists}
         onAddToPlaylist={handleAddToPlaylist}
         devMode={devMode}

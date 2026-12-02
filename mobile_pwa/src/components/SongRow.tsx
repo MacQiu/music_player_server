@@ -1,6 +1,7 @@
 import React from 'react';
 import { IoCheckmark } from 'react-icons/io5';
 import CoverImage from './CoverImage';
+import MarqueeText from './MarqueeText';
 import { usePress } from '../hooks/usePress';
 import type { Song } from '../types';
 
@@ -35,7 +36,7 @@ export default function SongRow({
       )}
       <CoverImage coverUrl={song.cover_url} songId={song.id} size={52} imgVersion={imgVersion} />
       <div className="song-row-info">
-        <div className="song-row-title ellipsis">{song.title}</div>
+        <MarqueeText text={song.title} className="song-row-title" />
         <div className="song-row-artist ellipsis">{song.artist || 'Unknown Artist'}</div>
         {subtitle && <div className="song-row-sub">{subtitle}</div>}
       </div>

@@ -4,7 +4,7 @@ const WRAPPED_RE = /^Your \d{4} Playback$/;
 
 export default function SongContextMenu({
   menu, onClose, onPlay, onAddToQueue, onRemoveFromQueue,
-  inQueue, onSetCover, onAddAudio, playlists = [], onAddToPlaylist,
+  inQueue, onSetCover, onAddAudio, onRemoveAudio, onEditSong, playlists = [], onAddToPlaylist,
   devMode = false,
 }) {
   const menuRef = useRef(null);
@@ -53,6 +53,21 @@ export default function SongContextMenu({
         <button onClick={() => onRemoveFromQueue(menu.song.id)}>Remove from Queue</button>
       )}
       <button onClick={() => onSetCover(menu.song.id)}>Set Cover</button>
+      {devMode && (
+        <>
+          {onEditSong && (
+            <button onClick={() => { const s = menu.song; onClose(); onEditSong(s); }}>Edit Info</button>
+          )}
+          {!menu.song.is_blank && (
+            <>
+              <button onClick={() => { onClose(); onAddAudio(menu.song.id); }}>Replace Audio</button>
+              {onRemoveAudio && (
+                <button onClick={() => { const s = menu.song; onClose(); onRemoveAudio(s); }}>Remove Audio</button>
+              )}
+            </>
+          )}
+        </>
+      )}
       {targetPlaylists.length > 0 && (
         <>
           <div className="context-menu__divider" />

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { QRCode } from 'antd';
-import { getSongs, exportLibrary, importLibrary, getWrappedStatus, getPairingInfo } from '../api/client';
+import { getSongs, exportLibrary, exportData, importLibrary, getWrappedStatus, getPairingInfo } from '../api/client';
 
 export default function ServerModal({ onClose, online, devMode = false, onRefreshSongs, onRefreshAnalytics }) {
   const [transferStatus, setTransferStatus] = useState(null);
@@ -30,11 +30,21 @@ export default function ServerModal({ onClose, online, devMode = false, onRefres
     }
   };
 
-  const handleExport = async () => {
-    setTransferStatus({ ok: true, msg: 'Preparing export...' });
+  const handleExportLibrary = async () => {
+    setTransferStatus({ ok: true, msg: 'Preparing library export...' });
     try {
       await exportLibrary();
-      setTransferStatus({ ok: true, msg: 'Download started' });
+      setTransferStatus({ ok: true, msg: 'Library export download started' });
+    } catch (err) {
+      setTransferStatus({ ok: false, msg: err.message });
+    }
+  };
+
+  const handleExportData = async () => {
+    setTransferStatus({ ok: true, msg: 'Preparing full data export...' });
+    try {
+      await exportData();
+      setTransferStatus({ ok: true, msg: 'Data export download started' });
     } catch (err) {
       setTransferStatus({ ok: false, msg: err.message });
     }
@@ -81,8 +91,9 @@ export default function ServerModal({ onClose, online, devMode = false, onRefres
             <button className="btn" onClick={handleToggleQr}>
               {showQr ? 'Hide Pairing QR' : 'Pair Phone (QR)'}
             </button>
-            <button className="btn" onClick={handleExport}>Export Library</button>
             <button className="btn" onClick={() => importRef.current?.click()}>Import Library</button>
+            <button className="btn" onClick={handleExportLibrary}>Export Library</button>
+            <button className="btn" onClick={handleExportData}>Export Data</button>
             <input ref={importRef} type="file" accept=".zip,application/zip" style={{ display: 'none' }} onChange={handleImportPick} />
           </div>
 

@@ -66,7 +66,7 @@ export default function HomeScreen() {
 
   const topTracks = useMemo(() => {
     const top = analytics?.top_songs ?? [];
-    return top.slice(0, 8).map((t: any) => {
+    return top.slice(0, 4).map((t: any) => {
       const song = safeSongs.find(s => s.id === t.id);
       return song || { ...t };
     });
@@ -116,7 +116,7 @@ export default function HomeScreen() {
 
         {topTracks.length > 0 && (
           <div className="top-grid">
-            {topTracks.slice(0, 8).map((s: any) => (
+            {topTracks.slice(0, 4).map((s: any) => (
               <HorizontalCard key={s.id} title={s.title}
                 coverUrl={s.cover_url} songId={s.id} imgVersion={imgVersion}
                 onPress={() => playSong(s, safeSongs)} />
@@ -131,17 +131,18 @@ export default function HomeScreen() {
           </>
         )}
 
-        {derivedArtists.length > 0 && (
+        {recommendations.length > 0 && (
           <>
-            <SectionHeader title="Artists" />
+            <SectionHeader title="Recommended" />
             <CardRow>
-              {derivedArtists.map((a: any) => (
-                <Card key={a.name} title={a.name}
-                  subtitle={`${a.song_count} song${a.song_count !== 1 ? 's' : ''}`}
-                  coverUrl={a.image_url} cacheKey={`artist_${a.name}`} round placeholder={'\uD83C\uDFA4'}
-                  imgVersion={imgVersion}
-                  onPress={() => push({ name: 'artist', artist: a.name })} />
-              ))}
+              {recommendations.map((r: any) => {
+                const full = safeSongs.find(x => x.id === r.id);
+                return (
+                  <Card key={r.id} title={r.title} subtitle={r.artist || 'Unknown'}
+                    coverUrl={r.cover_url} songId={r.id} imgVersion={imgVersion} placeholder={'\u2605'}
+                    onPress={() => { if (full) playSong(full, safeSongs); }} />
+                );
+              })}
             </CardRow>
           </>
         )}
@@ -167,6 +168,21 @@ export default function HomeScreen() {
           </div>
         )}
 
+        {derivedArtists.length > 0 && (
+          <>
+            <SectionHeader title="Artists" />
+            <CardRow>
+              {derivedArtists.map((a: any) => (
+                <Card key={a.name} title={a.name}
+                  subtitle={`${a.song_count} song${a.song_count !== 1 ? 's' : ''}`}
+                  coverUrl={a.image_url} cacheKey={`artist_${a.name}`} round placeholder={'\uD83C\uDFA4'}
+                  imgVersion={imgVersion}
+                  onPress={() => push({ name: 'artist', artist: a.name })} />
+              ))}
+            </CardRow>
+          </>
+        )}
+
         {wrappedPlaylists.length > 0 && (
           <>
             <SectionHeader title="Wrapped" />
@@ -177,22 +193,6 @@ export default function HomeScreen() {
                   coverUrl={p.cover_url} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion} placeholder={'\uD83C\uDF81'}
                   onPress={() => push({ name: 'playlist', id: p.id })} />
               ))}
-            </CardRow>
-          </>
-        )}
-
-        {recommendations.length > 0 && (
-          <>
-            <SectionHeader title="Recommended" />
-            <CardRow>
-              {recommendations.map((r: any) => {
-                const full = safeSongs.find(x => x.id === r.id);
-                return (
-                  <Card key={r.id} title={r.title} subtitle={r.artist || 'Unknown'}
-                    coverUrl={r.cover_url} songId={r.id} imgVersion={imgVersion} placeholder={'\u2605'}
-                    onPress={() => { if (full) playSong(full, safeSongs); }} />
-                );
-              })}
             </CardRow>
           </>
         )}

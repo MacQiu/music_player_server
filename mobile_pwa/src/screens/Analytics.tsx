@@ -89,7 +89,7 @@ export default function AnalyticsScreen() {
       <div className="page-pad">
         <h1 className="heading">Analytics</h1>
         <WrappedSyncBanner />
-        {!online && analytics && <div className="offline-note">Offline: showing last synced stats.</div>}
+        {!online && analytics && <div className="offline-note">Offline: including local plays (syncs when online).</div>}
 
         <div className="chips-row">
           {([['all', 'All-time'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year']] as const).map(([id, label]) => (

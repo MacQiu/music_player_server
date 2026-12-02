@@ -62,6 +62,42 @@ def _lyrics_folder(song_id: str, title: str, artist: str | None) -> str:
     return os.path.join(LYRICS_DIR, _safe_lyrics_name(base) or song_id)
 
 
+def _rename_lyrics_folder(
+    song_id: str,
+    old_title: str,
+    old_artist: str | None,
+    new_title: str,
+    new_artist: str | None,
+) -> None:
+    old_dir = _lyrics_folder(song_id, old_title, old_artist)
+    new_dir = _lyrics_folder(song_id, new_title, new_artist)
+    if old_dir == new_dir or not os.path.isdir(old_dir):
+        return
+    try:
+        if os.path.isdir(new_dir):
+            for fname in os.listdir(old_dir):
+                src = os.path.join(old_dir, fname)
+                dst = os.path.join(new_dir, fname)
+                if not os.path.exists(dst):
+                    os.replace(src, dst)
+            try:
+                os.rmdir(old_dir)
+            except OSError:
+                pass
+        else:
+            os.replace(old_dir, new_dir)
+    except OSError as e:
+        logging.getLogger("music_server").warning("Could not rename lyrics dir %s -> %s: %s", old_dir, new_dir, e)
+
+
+def _prune_orphan_artist(conn, artist_name: str | None) -> None:
+    if not artist_name:
+        return
+    still = conn.execute("SELECT 1 FROM songs WHERE artist = ? LIMIT 1", (artist_name,)).fetchone()
+    if not still:
+        conn.execute("DELETE FROM artists WHERE name = ?", (artist_name,))
+
+
 def _lyrics_filename(label: str) -> str:
     return f"Lyrics - {_safe_lyrics_name(label) or 'default'}.lrc"
 
@@ -295,7 +331,7 @@ def create_app() -> Flask:
         with db.get_conn() as conn:
             rows = conn.execute(
                 "SELECT s.id, s.title, s.artist, s.album, s.duration, s.file_path, "
-                "s.cover_path, s.sort_order, s.date_added, s.downloaded, s.is_blank, "
+                "s.cover_path, s.sort_order, s.album_track_order, s.date_added, s.downloaded, s.is_blank, "
                 "COALESCE(a.play_count, 0) AS play_count, "
                 "COALESCE(a.total_time, 0) AS total_time "
                 "FROM songs s LEFT JOIN analytics a ON a.song_id = s.id "
@@ -320,6 +356,63 @@ def create_app() -> Flask:
                     "UPDATE songs SET sort_order = ? WHERE id = ?", (pos, sid)
                 )
         return jsonify({"ok": True})
+
+    @app.put("/songs/album-order")
+    def reorder_album_songs():
+        body = request.get_json(silent=True) or {}
+        song_ids = body.get("song_ids")
+        if not isinstance(song_ids, list):
+            return jsonify({"error": "song_ids must be a list"}), 400
+        with db.get_conn() as conn:
+            for pos, sid in enumerate(song_ids):
+                conn.execute(
+                    "UPDATE songs SET album_track_order = ? WHERE id = ?", (pos, sid)
+                )
+        return jsonify({"ok": True})
+
+    @app.put("/songs/<song_id>")
+    def update_song_metadata(song_id: str):
+        body = request.get_json(silent=True) or {}
+        with db.get_conn() as conn:
+            row = conn.execute(
+                "SELECT id, title, artist, album FROM songs WHERE id = ?", (song_id,)
+            ).fetchone()
+            if not row:
+                return jsonify({"error": "song not found"}), 404
+
+            old_title, old_artist = row["title"], row["artist"]
+            new_title = old_title
+            new_artist = old_artist
+            new_album = row["album"]
+
+            if "title" in body:
+                t = (body.get("title") or "").strip()
+                if not t:
+                    return jsonify({"error": "title cannot be empty"}), 400
+                new_title = t
+            if "artist" in body:
+                new_artist = (body.get("artist") or "").strip() or None
+            if "album" in body:
+                new_album = (body.get("album") or "").strip() or None
+
+            conn.execute(
+                "UPDATE songs SET title = ?, artist = ?, album = ? WHERE id = ?",
+                (new_title, new_artist, new_album, song_id),
+            )
+            if new_artist:
+                conn.execute("INSERT OR IGNORE INTO artists (name) VALUES (?)", (new_artist,))
+            if old_artist and old_artist != new_artist:
+                _prune_orphan_artist(conn, old_artist)
+            db.refresh_period_snapshots(conn)
+
+        _rename_lyrics_folder(song_id, old_title, old_artist, new_title, new_artist)
+        return jsonify({
+            "ok": True,
+            "id": song_id,
+            "title": new_title,
+            "artist": new_artist,
+            "album": new_album,
+        })
 
     @app.post("/upload")
     def upload():
@@ -437,7 +530,7 @@ def create_app() -> Flask:
 
     @app.post("/songs/<song_id>/audio")
     def attach_audio(song_id: str):
-        """Add the audio file to an existing placeholder and make it playable."""
+        """Add or replace the audio file for a song and make it playable."""
         if request.content_length and request.content_length > AUDIO_UPLOAD_LIMIT:
             return jsonify({"error": "audio upload exceeds 100 MB"}), 413
         with db.get_conn() as conn:
@@ -448,8 +541,6 @@ def create_app() -> Flask:
             ).fetchone()
         if not row:
             return jsonify({"error": "song not found"}), 404
-        if not row["is_blank"] and row["file_path"]:
-            return jsonify({"error": "song already has audio"}), 409
         if "file" not in request.files:
             return jsonify({"error": "missing 'file' form field"}), 400
         f = request.files["file"]
@@ -462,6 +553,22 @@ def create_app() -> Flask:
         tmp_path = os.path.join(SONGS_DIR, f"_tmp_{song_id}{ext}")
         f.save(tmp_path)
         _, _, _, duration = utils.extract_metadata(tmp_path)
+
+        old_rel = row["file_path"] or ""
+        if old_rel:
+            with db.get_conn() as conn:
+                other = conn.execute(
+                    "SELECT 1 FROM songs WHERE file_path = ? AND id != ? LIMIT 1",
+                    (old_rel, song_id),
+                ).fetchone()
+            if not other:
+                old_abs = os.path.join(BASE_DIR, old_rel)
+                if os.path.isfile(old_abs):
+                    try:
+                        utils.recycle_path(old_abs)
+                    except OSError:
+                        pass
+
         stored_name = utils.safe_storage_name(row["title"] or "audio", row["artist"], ext, SONGS_DIR)
         abs_path = os.path.join(SONGS_DIR, stored_name)
         os.replace(tmp_path, abs_path)
@@ -483,6 +590,51 @@ def create_app() -> Flask:
             "cover_path": row["cover_path"],
             "cover_url": f"/covers/{song_id}" if row["cover_path"] else None,
             "is_blank": 0,
+        })
+
+    @app.delete("/songs/<song_id>/audio")
+    def remove_audio(song_id: str):
+        """Remove the audio file from an existing song, turning it into a blank track."""
+        with db.get_conn() as conn:
+            row = conn.execute(
+                "SELECT id, title, artist, album, cover_path, is_blank, file_path "
+                "FROM songs WHERE id = ?",
+                (song_id,),
+            ).fetchone()
+            if not row:
+                return jsonify({"error": "song not found"}), 404
+            old_rel = row["file_path"] or ""
+            conn.execute(
+                "UPDATE songs SET file_path = '', duration = 0, is_blank = 1 WHERE id = ?",
+                (song_id,),
+            )
+            other = (
+                conn.execute(
+                    "SELECT 1 FROM songs WHERE file_path = ? AND id != ? LIMIT 1",
+                    (old_rel, song_id),
+                ).fetchone()
+                if old_rel
+                else None
+            )
+
+        if old_rel and not other:
+            old_abs = os.path.join(BASE_DIR, old_rel)
+            if os.path.isfile(old_abs):
+                try:
+                    utils.recycle_path(old_abs)
+                except OSError:
+                    pass
+
+        return jsonify({
+            "id": song_id,
+            "title": row["title"],
+            "artist": row["artist"],
+            "album": row["album"],
+            "duration": 0,
+            "file_path": "",
+            "cover_path": row["cover_path"],
+            "cover_url": f"/covers/{song_id}" if row["cover_path"] else None,
+            "is_blank": 1,
         })
 
     @app.get("/download/<song_id>")
@@ -596,6 +748,92 @@ def create_app() -> Flask:
                 (name, json.dumps(album_order)),
             )
         return jsonify({"ok": True, "album_order": album_order})
+
+    @app.put("/artists/<path:name>/albums")
+    def rename_artist_album(name: str):
+        body = request.get_json(silent=True) or {}
+        old_album = (body.get("old_album") or "").strip()
+        new_album = (body.get("new_album") or "").strip() or None
+        is_blank_old = old_album in ("", "Unknown Album", "Singles")
+        with db.get_conn() as conn:
+            if is_blank_old:
+                conn.execute(
+                    "UPDATE songs SET album = ? WHERE artist = ? AND (album IS NULL OR album = '')",
+                    (new_album, name),
+                )
+            else:
+                conn.execute(
+                    "UPDATE songs SET album = ? WHERE artist = ? AND album = ?",
+                    (new_album, name, old_album),
+                )
+            row = conn.execute("SELECT album_order FROM artists WHERE name = ?", (name,)).fetchone()
+            if row and row["album_order"]:
+                try:
+                    order = json.loads(row["album_order"])
+                    if isinstance(order, list):
+                        target_label = new_album or "Unknown Album"
+                        updated = []
+                        for item in order:
+                            mapped = target_label if (item == old_album or (is_blank_old and item in ("Unknown Album", "Singles"))) else item
+                            if mapped not in updated:
+                                updated.append(mapped)
+                        conn.execute(
+                            "UPDATE artists SET album_order = ? WHERE name = ?",
+                            (json.dumps(updated), name),
+                        )
+                except (TypeError, ValueError):
+                    pass
+        return jsonify({"ok": True, "album": new_album})
+
+    @app.put("/artists/<path:name>")
+    def rename_artist(name: str):
+        body = request.get_json(silent=True) or {}
+        new_name = (body.get("name") or "").strip()
+        if not new_name:
+            return jsonify({"error": "name is required"}), 400
+        if new_name == name:
+            return jsonify({"ok": True, "name": new_name})
+
+        with db.get_conn() as conn:
+            songs_to_move = conn.execute(
+                "SELECT id, title FROM songs WHERE artist = ?", (name,)
+            ).fetchall()
+            conn.execute("UPDATE songs SET artist = ? WHERE artist = ?", (new_name, name))
+
+            old_row = conn.execute(
+                "SELECT image_path, image_position, image_position_mobile, album_order "
+                "FROM artists WHERE name = ?",
+                (name,),
+            ).fetchone()
+            existing_new = conn.execute(
+                "SELECT image_path, album_order FROM artists WHERE name = ?",
+                (new_name,),
+            ).fetchone()
+
+            if existing_new:
+                if old_row:
+                    if not existing_new["image_path"] and old_row["image_path"]:
+                        conn.execute(
+                            "UPDATE artists SET image_path = ?, image_position = ?, image_position_mobile = ? WHERE name = ?",
+                            (old_row["image_path"], old_row["image_position"], old_row["image_position_mobile"], new_name),
+                        )
+                    if not existing_new["album_order"] and old_row["album_order"]:
+                        conn.execute(
+                            "UPDATE artists SET album_order = ? WHERE name = ?",
+                            (old_row["album_order"], new_name),
+                        )
+                conn.execute("DELETE FROM artists WHERE name = ?", (name,))
+            elif old_row:
+                conn.execute("UPDATE artists SET name = ? WHERE name = ?", (new_name, name))
+            else:
+                conn.execute("INSERT OR IGNORE INTO artists (name) VALUES (?)", (new_name,))
+
+            db.refresh_period_snapshots(conn)
+
+        for s in songs_to_move:
+            _rename_lyrics_folder(s["id"], s["title"], name, s["title"], new_name)
+
+        return jsonify({"ok": True, "name": new_name})
 
     @app.post("/artists/<path:name>/image")
     def upload_artist_image(name: str):
@@ -1572,6 +1810,7 @@ def create_app() -> Flask:
 
     @app.get("/admin/export")
     def admin_export():
+        include_stats = request.args.get("include_stats", "1").lower() not in ("0", "false", "no")
         if os.path.isfile(db.DB_PATH):
             try:
                 checkpoint = sqlite3.connect(db.DB_PATH)
@@ -1579,24 +1818,54 @@ def create_app() -> Flask:
                 checkpoint.close()
             except sqlite3.Error:
                 pass
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            if os.path.isfile(db.DB_PATH):
-                zf.write(db.DB_PATH, "data/music.db")
-            storage = os.path.join(BASE_DIR, "storage")
-            if os.path.isdir(storage):
-                for root, _dirs, files in os.walk(storage):
-                    for fn in files:
-                        abs_path = os.path.join(root, fn)
-                        rel = os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
-                        if _zip_member_ok(rel):
-                            zf.write(abs_path, rel)
-        buf.seek(0)
+        import tempfile
+        tmp_db = None
+        try:
+            db_to_zip = db.DB_PATH
+            if os.path.isfile(db.DB_PATH) and not include_stats:
+                fd, tmp_db = tempfile.mkstemp(prefix="spectrum-lib-", suffix=".db")
+                os.close(fd)
+                shutil.copy2(db.DB_PATH, tmp_db)
+                clean = sqlite3.connect(tmp_db)
+                try:
+                    clean.execute("DELETE FROM playlogs")
+                    clean.execute(
+                        "UPDATE analytics SET play_count = 0, total_time = 0, last_played = NULL"
+                    )
+                    clean.execute("DELETE FROM period_snapshots")
+                    clean.execute("DELETE FROM wrapped_jobs")
+                    clean.execute("DELETE FROM server_meta WHERE key = 'last_sync_at'")
+                    clean.commit()
+                    clean.execute("VACUUM")
+                finally:
+                    clean.close()
+                db_to_zip = tmp_db
+
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                if os.path.isfile(db_to_zip):
+                    zf.write(db_to_zip, "data/music.db")
+                storage = os.path.join(BASE_DIR, "storage")
+                if os.path.isdir(storage):
+                    for root, _dirs, files in os.walk(storage):
+                        for fn in files:
+                            abs_path = os.path.join(root, fn)
+                            rel = os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
+                            if _zip_member_ok(rel):
+                                zf.write(abs_path, rel)
+            buf.seek(0)
+        finally:
+            if tmp_db and os.path.isfile(tmp_db):
+                try:
+                    os.remove(tmp_db)
+                except OSError:
+                    pass
+        download_name = "spectrum-data.zip" if include_stats else "spectrum-library.zip"
         return send_file(
             buf,
             mimetype="application/zip",
             as_attachment=True,
-            download_name="spectrum-library.zip",
+            download_name=download_name,
         )
 
     @app.post("/admin/import")

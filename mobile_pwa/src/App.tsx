@@ -19,6 +19,7 @@ import UploadScreen from './screens/Upload';
 import SettingsScreen from './screens/Settings';
 import PlaylistScreen from './screens/Playlist';
 import ArtistScreen from './screens/Artist';
+import AlbumScreen from './screens/Album';
 
 const TABS: { name: TabName; label: string; icon: IconType }[] = [
   { name: 'index', label: 'Home', icon: IoHome },
@@ -73,10 +74,10 @@ function TabBar() {
   );
 }
 
-const DOCKED_ROUTES = new Set(['playlist', 'artist']);
-const SWIPE_DOWN_ROUTES = new Set(['playlist', 'artist', 'queue', 'lyrics']);
+const DOCKED_ROUTES = new Set(['playlist', 'artist', 'album']);
+const SWIPE_DOWN_ROUTES = new Set(['playlist', 'artist', 'album', 'queue', 'lyrics']);
 
-function ModalLayer({ entry, index }: { entry: StackEntry; index: number }) {
+function ModalLayer({ entry, index, tabHidden = false }: { entry: StackEntry; index: number; tabHidden?: boolean }) {
   const { back } = useNav();
   const layerRef = useRef<HTMLDivElement>(null);
   const r = entry.route;
@@ -89,6 +90,7 @@ function ModalLayer({ entry, index }: { entry: StackEntry; index: number }) {
     case 'settings': content = <SettingsScreen />; break;
     case 'playlist': content = <PlaylistScreen id={r.id} />; break;
     case 'artist': content = <ArtistScreen artistName={r.artist} />; break;
+    case 'album': content = <AlbumScreen artistName={r.artist} albumName={r.album} />; break;
   }
   const docked = DOCKED_ROUTES.has(r.name);
   const swipeDownEnabled = SWIPE_DOWN_ROUTES.has(r.name);
@@ -212,7 +214,7 @@ function ModalLayer({ entry, index }: { entry: StackEntry; index: number }) {
   return (
     <div
       ref={layerRef}
-      className={`modal-layer ${docked ? 'docked' : ''} ${entry.closing ? 'closing' : ''}`}
+      className={`modal-layer ${docked ? 'docked' : ''} ${entry.closing ? 'closing' : ''} ${tabHidden ? 'tab-hidden' : ''}`}
       style={{ zIndex: 100 + index }}
     >
       {content}
@@ -238,7 +240,14 @@ function Shell() {
         {mounted.has('library') && <div className="tab-scene" hidden={tab !== 'library'}><LibraryScreen /></div>}
         {mounted.has('analytics') && <div className="tab-scene" hidden={tab !== 'analytics'}><AnalyticsScreen /></div>}
         {mounted.has('sync') && <div className="tab-scene" hidden={tab !== 'sync'}><SyncScreen /></div>}
-        {docked.map(entry => <ModalLayer key={entry.key} entry={entry} index={stack.indexOf(entry)} />)}
+        {docked.map(entry => (
+          <ModalLayer
+            key={entry.key}
+            entry={entry}
+            index={stack.indexOf(entry)}
+            tabHidden={!!entry.tab && entry.tab !== tab}
+          />
+        ))}
       </div>
       <TabBar />
       {fullscreen.map(entry => <ModalLayer key={entry.key} entry={entry} index={stack.indexOf(entry)} />)}

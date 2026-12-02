@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useCallback, type CSSProperties } from 'r
 import {
   IoChevronBack, IoAddCircleOutline, IoPencilOutline, IoCheckmarkCircle, IoTrashOutline, IoPlay,
   IoSearch, IoAdd, IoReorderThree, IoEllipsisHorizontal, IoCheckmark, IoList, IoDownload,
-  IoMusicalNotes,
+  IoMusicalNotes, IoCreateOutline,
 } from 'react-icons/io5';
 import {
   DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent,
@@ -13,6 +13,7 @@ import CoverImage from '../components/CoverImage';
 import SelectionBar, { type SelectionAction } from '../components/SelectionBar';
 import Sheet, { SheetItem, SheetDivider } from '../components/Sheet';
 import AddToPlaylistOverlay from '../components/AddToPlaylistOverlay';
+import EditSongSheet from '../components/EditSongSheet';
 import { useData } from '../contexts/DataContext';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useNav } from '../navigation/Navigator';
@@ -101,6 +102,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
   const [nameValue, setNameValue] = useState('');
   const [menuSong, setMenuSong] = useState<Song | null>(null);
   const [playlistSong, setPlaylistSong] = useState<Song | null>(null);
+  const [editSong, setEditSong] = useState<Song | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
@@ -414,6 +416,13 @@ export default function PlaylistScreen({ id }: { id: string }) {
           setMenuSong(null);
           if (s) setPlaylistSong(s);
         }} />
+        {online && (
+          <SheetItem icon={<IoCreateOutline size={20} />} label="Edit Song Info" onClick={() => {
+            const s = menuSong;
+            setMenuSong(null);
+            if (s) setEditSong(s);
+          }} />
+        )}
         {menuSong && !menuSong.is_blank && (
           menuSong.downloaded ? (
             <SheetItem icon={<IoTrashOutline size={20} />} label="Delete Local Download" color={Colors.danger} onClick={() => {
@@ -443,6 +452,11 @@ export default function PlaylistScreen({ id }: { id: string }) {
         song={playlistSong}
         onClose={() => setPlaylistSong(null)}
         onChanged={fetchPlaylist}
+      />
+      <EditSongSheet
+        song={editSong}
+        onClose={() => setEditSong(null)}
+        onSaved={fetchPlaylist}
       />
 
       <Sheet open={confirmDelete} onClose={() => !deleting && setConfirmDelete(false)} title={`Delete "${playlist?.name}"?`}>

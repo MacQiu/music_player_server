@@ -350,6 +350,10 @@ def init_db() -> None:
             conn.execute("SELECT album_order FROM artists LIMIT 1")
         except sqlite3.OperationalError:
             conn.execute("ALTER TABLE artists ADD COLUMN album_order TEXT")
+        try:
+            conn.execute("SELECT album_track_order FROM songs LIMIT 1")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE songs ADD COLUMN album_track_order INTEGER")
         conn.commit()
 
 

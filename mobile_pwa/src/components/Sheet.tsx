@@ -109,8 +109,16 @@ export default function Sheet({ open, onClose, title, children }: {
   }, [mounted, closing, onClose]);
 
   if (!mounted) return null;
+  const stopPointer = (e: React.SyntheticEvent) => e.stopPropagation();
   return createPortal(
-    <div className={`sheet-backdrop ${closing ? 'closing' : ''}`} onClick={onClose}>
+    <div
+      className={`sheet-backdrop ${closing ? 'closing' : ''}`}
+      onClick={onClose}
+      onPointerDown={stopPointer}
+      onPointerMove={stopPointer}
+      onPointerUp={stopPointer}
+      onPointerCancel={stopPointer}
+    >
       <div ref={sheetRef} className={`sheet ${closing ? 'closing' : ''}`} onClick={e => e.stopPropagation()}>
         {title && <div className="sheet-title ellipsis">{title}</div>}
         <div className="sheet-body">{children}</div>

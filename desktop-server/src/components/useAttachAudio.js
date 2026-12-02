@@ -1,13 +1,24 @@
 import { createElement, useRef } from 'react';
-import { attachSongAudio } from '../api/client';
+import { attachSongAudio, removeSongAudio } from '../api/client';
 
-export function useAttachAudio(onAttached) {
+export function useAttachAudio(onChanged) {
   const inputRef = useRef(null);
   const songIdRef = useRef(null);
 
   const openPicker = (songId) => {
     songIdRef.current = songId;
     setTimeout(() => inputRef.current?.click(), 0);
+  };
+
+  const removeAudio = async (song) => {
+    if (!song?.id) return;
+    if (!window.confirm(`Remove audio from "${song.title}"? The track will become a blank placeholder.`)) return;
+    try {
+      await removeSongAudio(song.id);
+      await onChanged?.();
+    } catch (err) {
+      alert(`Could not remove audio: ${err.message}`);
+    }
   };
 
   const onChange = async (e) => {
@@ -18,9 +29,9 @@ export function useAttachAudio(onAttached) {
     if (!file || !songId) return;
     try {
       await attachSongAudio(songId, file);
-      await onAttached?.();
+      await onChanged?.();
     } catch (err) {
-      alert(`Could not add audio: ${err.message}`);
+      alert(`Could not update audio: ${err.message}`);
     }
   };
 
@@ -32,5 +43,5 @@ export function useAttachAudio(onAttached) {
     onChange,
   });
 
-  return { openPicker, input };
+  return { openPicker, removeAudio, input };
 }
