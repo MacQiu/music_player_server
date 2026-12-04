@@ -269,14 +269,15 @@ export default function App() {
     shouldPlayRef.current = true;
   }, [songs, flushListened]);
 
-  const playNext = useCallback(() => {
+  const playNext = useCallback((forceAutoPlay = false) => {
+    const wantPlay = forceAutoPlay === true || !(audioRef.current?.paused ?? true);
     flushListened();
     const queuedIdx = manualQueue.findIndex(s => !s.is_blank);
     if (queuedIdx >= 0) {
       const next = manualQueue[queuedIdx];
       setManualQueue(prev => prev.filter((_, i) => i !== queuedIdx));
       setCurrentSong(next);
-      shouldPlayRef.current = true;
+      shouldPlayRef.current = wantPlay;
       return;
     }
     const advance = (from) => {
@@ -291,7 +292,7 @@ export default function App() {
       if (nextIdx >= 0 && sourceList[nextIdx] && !sourceList[nextIdx].is_blank && (nextIdx !== sourceIndex || repeatMode === 'playlist')) {
         setSourceIndex(nextIdx);
         setCurrentSong(sourceList[nextIdx]);
-        shouldPlayRef.current = true;
+        shouldPlayRef.current = wantPlay;
         return;
       }
     }
@@ -301,12 +302,13 @@ export default function App() {
   const playPrevious = useCallback(() => {
     const el = audioRef.current;
     if (el && el.currentTime > 3) { lastTickRef.current = null; el.currentTime = 0; return; }
+    const wantPlay = !(el?.paused ?? true);
     for (let i = sourceIndex - 1; i >= 0; i--) {
       if (!sourceList[i].is_blank) {
         flushListened();
         setSourceIndex(i);
         setCurrentSong(sourceList[i]);
-        shouldPlayRef.current = true;
+        shouldPlayRef.current = wantPlay;
         return;
       }
     }
@@ -315,7 +317,7 @@ export default function App() {
   const handleSongEnd = useCallback(() => {
     flushListened();
     if (repeatMode === 'song') return;
-    playNext();
+    playNext(true);
   }, [flushListened, repeatMode, playNext]);
 
   const addToQueue = useCallback((song) => {

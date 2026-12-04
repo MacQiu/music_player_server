@@ -26,7 +26,7 @@ interface PlayerActions {
   toggle: () => void;
   seek: (time: number) => void;
   playNext: () => void;
-  playPrevious: () => void;
+  playPrevious: (force?: boolean) => void;
   addToQueue: (song: Song) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIdx: number, toIdx: number) => void;
@@ -71,6 +71,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const objectUrlRef = useRef<string | null>(null);
   const loadTokenRef = useRef(0);
   const unlockedRef = useRef(false);
+  const loadingAutoPlayRef = useRef(false);
   const failStreakRef = useRef(0);
   const restoredRef = useRef(false);
 
@@ -232,6 +233,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     pendingSeekRef.current = seekTo && seekTo > 0 ? seekTo : null;
     lastTickRef.current = null;
     listenedRef.current = 0;
+    loadingAutoPlayRef.current = autoPlay;
     audio.src = playable.uri;
     audio.loop = stateRef.current.repeatMode === 'song';
     setDuration(song.duration || 0);
@@ -239,9 +241,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
     if (autoPlay) {
       audio.play().then(() => {
+        loadingAutoPlayRef.current = false;
         unlockedRef.current = true;
         failStreakRef.current = 0;
-      }).catch(() => {});
+      }).catch(() => {
+        loadingAutoPlayRef.current = false;
+        setPlaying(false);
+      });
     }
     updateMediaSession(song);
   }, [updateMediaSession]);
@@ -255,10 +261,12 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let lastPosUpdate = 0;
     let lastSave = 0;
     const onPlay = () => {
+      loadingAutoPlayRef.current = false;
       setPlaying(true);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
     };
     const onPause = () => {
+      if (loadingAutoPlayRef.current) return;
       setPlaying(false);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
       lastTickRef.current = null;
@@ -359,12 +367,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // --- Queue operations ---
 
-  const playNextInner = useCallback(() => {
+  const playNextInner = useCallback((forceAutoPlay?: boolean) => {
+    const wantPlay = forceAutoPlay ?? (!audio.paused || loadingAutoPlayRef.current);
     const queuedIdx = manualQueue.findIndex(s => !s.is_blank);
     if (queuedIdx >= 0) {
       const next = manualQueue[queuedIdx];
       setManualQueue(prev => prev.filter((_, i) => i !== queuedIdx));
-      shouldPlayRef.current = true;
+      shouldPlayRef.current = wantPlay;
       setCurrentSong(next);
       return;
     }
@@ -378,7 +387,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (nextIdx < 0 && repeatMode === 'playlist') nextIdx = advance(0);
     if (nextIdx >= 0 && sourceList[nextIdx] && !sourceList[nextIdx].is_blank) {
       setSourceIndex(nextIdx);
-      shouldPlayRef.current = true;
+      shouldPlayRef.current = wantPlay;
       setCurrentSong(sourceList[nextIdx]);
       return;
     }
@@ -389,7 +398,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     handleSongEndRef.current = () => {
       if (repeatMode === 'song') return;
-      playNextInner();
+      playNextInner(true);
     };
     // Offline and not downloaded: move on, but give up after one full pass.
     skipUnavailableRef.current = () => {
@@ -399,7 +408,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         shouldPlayRef.current = false;
         return;
       }
-      setTimeout(() => playNextInner(), 0);
+      setTimeout(() => playNextInner(shouldPlayRef.current), 0);
     };
   }, [repeatMode, playNextInner, sourceList.length, manualQueue.length]);
 
@@ -459,8 +468,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     updatePositionState();
   }, [updatePositionState]);
 
-  const playPrevious = useCallback(() => {
-    if (audio.currentTime > 3) {
+  const playPrevious = useCallback((force = false) => {
+    if (!force && audio.currentTime > 3) {
       seek(0);
       return;
     }
@@ -471,7 +480,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (prevIdx >= 0) {
       flushListened();
       setSourceIndex(prevIdx);
-      shouldPlayRef.current = true;
+      shouldPlayRef.current = !audio.paused || loadingAutoPlayRef.current;
       setCurrentSong(sourceList[prevIdx]);
     } else {
       seek(0);
