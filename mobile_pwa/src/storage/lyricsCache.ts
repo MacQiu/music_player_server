@@ -33,6 +33,17 @@ export async function deleteLyricsForSong(songId: string): Promise<void> {
   } catch { }
 }
 
+const lyricsListeners = new Set<() => void>();
+
+export function subscribeLyricsUpdates(fn: () => void): () => void {
+  lyricsListeners.add(fn);
+  return () => { lyricsListeners.delete(fn); };
+}
+
+export function notifyLyricsUpdated(): void {
+  lyricsListeners.forEach(fn => { try { fn(); } catch { } });
+}
+
 export async function cacheAllLyricsForSong(songId: string, fetchFns: {
   getSets: () => Promise<any>;
   getText: (setId: string) => Promise<any>;

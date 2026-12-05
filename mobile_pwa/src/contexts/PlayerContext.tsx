@@ -94,18 +94,28 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => { currentSongRef.current = currentSong; }, [currentSong]);
 
+  const resolveDuration = useCallback((song: Song | null) => {
+    const metaDur = song?.duration && isFinite(song.duration) && song.duration > 0 ? song.duration : 0;
+    const elDur = isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    if (metaDur > 0 && elDur > 0) {
+      if (elDur > metaDur * 1.25 || elDur < metaDur * 0.75) return metaDur;
+      return elDur;
+    }
+    return elDur || metaDur;
+  }, []);
+
   const flushListened = useCallback(() => {
     const song = currentSongRef.current;
     const secs = listenedRef.current;
     listenedRef.current = 0;
     lastTickRef.current = null;
     if (!song || secs <= 0) return;
-    const dur = (isFinite(audio.duration) && audio.duration > 0 ? audio.duration : song.duration) || 0;
+    const dur = resolveDuration(song);
     const minSecs = dur > 0 ? Math.min(30, dur * 0.5) : 30;
     if (secs >= minSecs) {
       enqueueLog(song.id, secs).catch(() => {});
     }
-  }, []);
+  }, [resolveDuration]);
 
   // ---- Persisted state ----
 
@@ -194,7 +204,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const updatePositionState = useCallback(() => {
     if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState) return;
-    const d = audio.duration;
+    const d = resolveDuration(currentSongRef.current);
     if (!d || !isFinite(d)) return;
     try {
       navigator.mediaSession.setPositionState({
@@ -203,7 +213,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         playbackRate: audio.playbackRate || 1,
       });
     } catch { }
-  }, []);
+  }, [resolveDuration]);
 
   // ---- Loading ----
 
@@ -251,7 +261,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         failStreakRef.current = 0;
         if (pendingSeekRef.current !== null && audio.readyState >= 1) {
           const target = pendingSeekRef.current;
-          const maxSeek = isFinite(audio.duration) && audio.duration > 0 ? Math.max(0, audio.duration - 0.5) : target;
+          const dur = resolveDuration(song);
+          const maxSeek = dur > 0 ? Math.max(0, dur - 0.5) : target;
           const clamped = Math.min(target, maxSeek);
           try {
             audio.currentTime = clamped;
@@ -261,7 +272,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           } catch { }
         }
         setCurrentTime(audio.currentTime);
-        if (isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
+        const dur = resolveDuration(song);
+        if (dur > 0) setDuration(dur);
         updatePositionState();
       }).catch(() => {
         loadingAutoPlayRef.current = false;
@@ -269,7 +281,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       });
     }
     updateMediaSession(song);
-  }, [updateMediaSession, updatePositionState]);
+  }, [updateMediaSession, updatePositionState, resolveDuration]);
 
   // ---- Audio element events ----
 
@@ -284,7 +296,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       const target = pendingSeekRef.current;
       if (target === null || isSilent() || audio.readyState < 1) return;
       try {
-        const maxSeek = isFinite(audio.duration) && audio.duration > 0 ? Math.max(0, audio.duration - 0.5) : target;
+        const dur = resolveDuration(currentSongRef.current);
+        const maxSeek = dur > 0 ? Math.max(0, dur - 0.5) : target;
         const clamped = Math.min(target, maxSeek);
         audio.currentTime = clamped;
         if (Math.abs(audio.currentTime - clamped) < 2) {
@@ -303,7 +316,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const onPlaying = () => {
       if (isSilent()) return;
       applyPendingSeek();
-      if (isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
+      const dur = resolveDuration(currentSongRef.current);
+      if (dur > 0) setDuration(dur);
       setCurrentTime(audio.currentTime);
       updatePositionState();
     };
@@ -336,7 +350,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
     const onMeta = () => {
       if (isSilent()) return;
-      if (isFinite(audio.duration) && audio.duration > 0) setDuration(audio.duration);
+      const dur = resolveDuration(currentSongRef.current);
+      if (dur > 0) setDuration(dur);
       applyPendingSeek();
       updatePositionState();
     };
@@ -372,7 +387,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audio.removeEventListener('ended', onEnded);
       audio.removeEventListener('error', onError);
     };
-  }, [flushListened, saveResume, updatePositionState]);
+  }, [flushListened, saveResume, updatePositionState, resolveDuration]);
 
   // Unlock the shared audio element synchronously inside an explicit playback gesture
   // (playSong / toggle / jumpToQueueIndex) so subsequent async audio.play() calls are
