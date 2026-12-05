@@ -22,7 +22,7 @@ import {
 } from '../api/client';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { usePress } from '../hooks/usePress';
-import { fmtDuration } from '../utils/format';
+import { fmtClock, fmtDuration, isPlaybackPlaylist } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { PlaylistDetail, Song } from '../types';
 
@@ -54,6 +54,9 @@ function PlaylistSongRow({ song, imgVersion, selectMode, selected, isWrapped, on
           <div>{song.play_count || 0} plays</div>
           {!!song.is_blank && <div>No audio</div>}
         </div>
+      )}
+      {!selectMode && !isWrapped && !song.is_blank && !!song.duration && (
+        <span className="song-duration">{fmtClock(song.duration)}</span>
       )}
       {!selectMode && !isWrapped && (
         <button className="more-btn" aria-label="More"
@@ -116,7 +119,10 @@ export default function PlaylistScreen({ id }: { id: string }) {
 
   const isWrapped = !!playlist?.is_wrapped;
   const plSongs: Song[] = playlist?.songs || [];
-  const otherPlaylists = useMemo(() => playlists.filter(p => p.id !== id), [playlists, id]);
+  const otherPlaylists = useMemo(
+    () => playlists.filter(p => p.id !== id && !isPlaybackPlaylist(p.name)),
+    [playlists, id],
+  );
   const playlistSongIdList = useMemo(() => plSongs.map(s => s.id), [plSongs]);
 
   const fetchPlaylist = useCallback(async () => {

@@ -243,6 +243,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .song-row-title { font-size: var(--fs-md); font-weight: 600; }
 .song-row-artist { font-size: var(--fs-sm); color: var(--text-muted); }
 .song-row-sub { font-size: 10px; font-style: italic; color: var(--text-muted); }
+.song-duration { font-size: 12px; color: var(--text-muted); font-variant-numeric: tabular-nums; flex-shrink: 0; }
 .more-btn { padding: var(--sp-sm); color: var(--text-muted); }
 
 .check-circle {
@@ -264,7 +265,7 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 90;
+  z-index: 500;
   background: var(--surface);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
   padding: var(--sp-md) var(--sp-lg) max(34px, var(--safe-bottom));

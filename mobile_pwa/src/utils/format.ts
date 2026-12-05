@@ -34,3 +34,4 @@ export function fmtBytes(bytes: number) {
 }
 
 export const isPlaybackPlaylist = (name: string) => /^Your \d{4} Playback$/.test(name);
+export const playbackYear = (name: string) => Number((/^Your (\d{4}) Playback$/.exec(name) || [])[1] || 0);

@@ -11,7 +11,7 @@ import EditSongSheet from '../components/EditSongSheet';
 import { useData } from '../contexts/DataContext';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useNav } from '../navigation/Navigator';
-import { fmtDuration } from '../utils/format';
+import { fmtClock, fmtDuration } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { Song } from '../types';
 
@@ -112,6 +112,9 @@ export default function AlbumScreen({ artistName, albumName }: { artistName: str
                   : (song.play_count ? `${song.play_count} plays` : (song.artist || 'Unknown'))}
               </div>
             </div>
+            {!song.is_blank && !!song.duration && (
+              <span className="song-duration">{fmtClock(song.duration)}</span>
+            )}
             <button
               className="more-btn"
               aria-label="More"

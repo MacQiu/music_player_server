@@ -3,6 +3,7 @@ import { IoCheckmark } from 'react-icons/io5';
 import CoverImage from './CoverImage';
 import MarqueeText from './MarqueeText';
 import { usePress } from '../hooks/usePress';
+import { fmtClock } from '../utils/format';
 import type { Song } from '../types';
 
 interface Props {
@@ -40,6 +41,9 @@ export default function SongRow({
         <div className="song-row-artist ellipsis">{song.artist || 'Unknown Artist'}</div>
         {subtitle && <div className="song-row-sub">{subtitle}</div>}
       </div>
+      {!selectionMode && !song.is_blank && !!song.duration && (
+        <span className="song-duration">{fmtClock(song.duration)}</span>
+      )}
       {!selectionMode && rightElement && (
         <div onClick={e => e.stopPropagation()} onPointerDown={e => e.stopPropagation()}>
           {rightElement}

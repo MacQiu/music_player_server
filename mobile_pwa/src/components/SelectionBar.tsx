@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import type { IconType } from 'react-icons';
 import {
   IoClose, IoAddCircleOutline, IoDownloadOutline, IoTrashOutline, IoRemoveCircleOutline,
@@ -30,7 +31,7 @@ export default function SelectionBar({
   const allSelected = selectedCount === totalCount && totalCount > 0;
   const disabled = selectedCount === 0 || !!busy;
 
-  return (
+  return createPortal(
     <div className="selection-bar">
       <div className="selection-top">
         <button className="icon-btn" onClick={onClose} aria-label="Close selection">
@@ -54,6 +55,7 @@ export default function SelectionBar({
           );
         })}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

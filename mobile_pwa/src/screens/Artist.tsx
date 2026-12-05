@@ -13,6 +13,7 @@ import { usePlayer } from '../contexts/PlayerContext';
 import { useNav } from '../navigation/Navigator';
 import { uploadArtistImage, renameArtist, renameArtistAlbum } from '../api/client';
 import { pickFile } from '../utils/pickFile';
+import { fmtClock } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { Song } from '../types';
 
@@ -182,6 +183,9 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
                   {song.play_count ? `${song.play_count} plays` : song.album || 'Unknown'}
                 </div>
               </div>
+              {!song.is_blank && !!song.duration && (
+                <span className="song-duration">{fmtClock(song.duration)}</span>
+              )}
               <button className="more-btn" aria-label="More"
                 onClick={e => { e.stopPropagation(); setMenuSong(song); }}>
                 <IoEllipsisHorizontal size={18} />

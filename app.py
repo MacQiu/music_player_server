@@ -1080,7 +1080,7 @@ def create_app() -> Flask:
                 "SELECT p.id, p.name, p.created_at, "
                 "COUNT(ps.song_id) AS song_count "
                 "FROM playlists p LEFT JOIN playlist_songs ps ON ps.playlist_id = p.id "
-                "GROUP BY p.id ORDER BY p.created_at DESC"
+                "GROUP BY p.id ORDER BY p.created_at ASC"
             ).fetchall()
             ps_rows = conn.execute(
                 "SELECT playlist_id, song_id FROM playlist_songs ORDER BY position"
