@@ -10,6 +10,9 @@ export default function DesktopHome({
 }) {
   const [showNewPlaylist, setShowNewPlaylist] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [playlistLimit, setPlaylistLimit] = useState(4);
+  const [artistLimit, setArtistLimit] = useState(4);
+  const [wrappedLimit, setWrappedLimit] = useState(4);
   const artistInputRef = useRef(null);
   const [uploadArtistName, setUploadArtistName] = useState(null);
 
@@ -102,7 +105,7 @@ export default function DesktopHome({
       <section className="home-page__section">
         <SectionHeader title="Playlists" />
         <div className="home-page__grid">
-          {userPlaylists.map((p) => (
+          {userPlaylists.slice(0, playlistLimit).map((p) => (
             <GridCard key={p.id}
               imgSrc={p.cover_url ? `/api${p.cover_url}${iv}` : null}
               title={p.name}
@@ -110,6 +113,15 @@ export default function DesktopHome({
               onClick={() => onOpenPlaylist(p.id)}
             />
           ))}
+          {userPlaylists.length > playlistLimit && (
+            <GridCard
+              title="Show More"
+              subtitle={`${userPlaylists.length - playlistLimit} more`}
+              dashed
+              placeholder="•••"
+              onClick={() => setPlaylistLimit((n) => n + 5)}
+            />
+          )}
           <GridCard title="New Playlist" dashed placeholder="+"
             onClick={() => setShowNewPlaylist(true)} />
         </div>
@@ -127,7 +139,7 @@ export default function DesktopHome({
         <section className="home-page__section">
           <SectionHeader title="Artists" />
           <div className="home-page__grid">
-            {artists.map((a) => (
+            {artists.slice(0, artistLimit).map((a) => (
               <GridCard key={a.name}
                 imgSrc={a.image_url ? `/api${a.image_url}${iv}` : null}
                 title={a.name}
@@ -137,6 +149,16 @@ export default function DesktopHome({
                 placeholder="🎤"
               />
             ))}
+            {artists.length > artistLimit && (
+              <GridCard
+                title="Show More"
+                subtitle={`${artists.length - artistLimit} more`}
+                round
+                dashed
+                placeholder="•••"
+                onClick={() => setArtistLimit((n) => n + 5)}
+              />
+            )}
           </div>
         </section>
       )}
@@ -145,7 +167,7 @@ export default function DesktopHome({
         <section className="home-page__section">
           <SectionHeader title="Wrapped" />
           <div className="home-page__grid">
-            {wrappedPlaylists.map((p) => (
+            {wrappedPlaylists.slice(0, wrappedLimit).map((p) => (
               <GridCard key={p.id}
                 imgSrc={p.cover_url ? `/api${p.cover_url}${iv}` : null}
                 title={p.name}
@@ -154,6 +176,15 @@ export default function DesktopHome({
                 placeholder="🎁"
               />
             ))}
+            {wrappedPlaylists.length > wrappedLimit && (
+              <GridCard
+                title="Show More"
+                subtitle={`${wrappedPlaylists.length - wrappedLimit} more`}
+                dashed
+                placeholder="•••"
+                onClick={() => setWrappedLimit((n) => n + 5)}
+              />
+            )}
           </div>
         </section>
       )}
