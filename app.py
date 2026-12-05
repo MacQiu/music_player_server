@@ -36,6 +36,7 @@ from werkzeug.utils import secure_filename
 
 import db
 import utils
+import yt_import
 import shutil
 
 
@@ -161,14 +162,13 @@ def _allowed_image(filename: str) -> bool:
     return os.path.splitext(filename)[1].lower() in ALLOWED_IMAGE_EXTENSIONS
 
 
-def _save_cover(file_storage, song_id: str = "") -> str | None:
-    """Save an uploaded cover image using content-hash naming for dedup."""
-    if not file_storage or not file_storage.filename:
+def _save_cover_bytes(data: bytes, ext: str) -> str | None:
+    """Save raw image bytes using content-hash naming for dedup."""
+    if not data:
         return None
-    if not _allowed_image(file_storage.filename):
+    ext = ext.lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS:
         return None
-    ext = os.path.splitext(file_storage.filename)[1].lower()
-    data = file_storage.read()
     digest = hashlib.sha256(data).hexdigest()
     fname = f"{digest}{ext}"
     abs_path = os.path.join(COVERS_DIR, fname)
@@ -176,6 +176,16 @@ def _save_cover(file_storage, song_id: str = "") -> str | None:
         with open(abs_path, "wb") as out:
             out.write(data)
     return os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
+
+
+def _save_cover(file_storage, song_id: str = "") -> str | None:
+    """Save an uploaded cover image using content-hash naming for dedup."""
+    if not file_storage or not file_storage.filename:
+        return None
+    if not _allowed_image(file_storage.filename):
+        return None
+    ext = os.path.splitext(file_storage.filename)[1].lower()
+    return _save_cover_bytes(file_storage.read(), ext)
 
 
 def _backfill_missing_durations(conn) -> None:
@@ -489,6 +499,104 @@ def create_app() -> Flask:
             201,
         )
 
+    @app.post("/import/preview")
+    def import_preview():
+        """Fetch metadata for a media link without downloading audio."""
+        body = request.get_json(silent=True) or {}
+        url = (body.get("url") or "").strip()
+        try:
+            meta = yt_import.preview_url(url)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        except yt_import.UrlImportError as e:
+            return jsonify({"error": str(e)}), 422
+        return jsonify(meta)
+
+    @app.post("/import/url")
+    def import_from_url():
+        """Download audio from a URL via yt-dlp and add it to the library."""
+        if request.is_json:
+            payload = request.get_json(silent=True) or {}
+            url = (payload.get("url") or "").strip()
+            form_title = (payload.get("title") or "").strip() or None
+            form_artist = (payload.get("artist") or "").strip() or None
+            form_album = (payload.get("album") or "").strip() or None
+            use_thumbnail = payload.get("use_thumbnail", True)
+            cover_file = None
+        else:
+            url = (request.form.get("url") or "").strip()
+            form_title = (request.form.get("title") or "").strip() or None
+            form_artist = (request.form.get("artist") or "").strip() or None
+            form_album = (request.form.get("album") or "").strip() or None
+            raw_use_thumb = (request.form.get("use_thumbnail") or "true").strip().lower()
+            use_thumbnail = raw_use_thumb not in ("0", "false", "no")
+            cover_file = request.files.get("cover")
+
+        try:
+            downloaded = yt_import.download_audio_from_url(url, SONGS_DIR)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        except yt_import.UrlImportError as e:
+            return jsonify({"error": str(e)}), 422
+
+        tmp_dir = downloaded["tmp_dir"]
+        tmp_path = downloaded["filepath"]
+        ext = downloaded["ext"]
+        try:
+            mt_title, mt_artist, mt_album, mt_duration = utils.extract_metadata(tmp_path)
+
+            title = form_title or downloaded.get("title") or mt_title or "Untitled"
+            artist = form_artist or downloaded.get("artist") or mt_artist
+            album = form_album or downloaded.get("album") or mt_album
+            duration = mt_duration if mt_duration is not None else downloaded.get("duration")
+
+            song_id = utils.new_id()
+            stored_name = utils.safe_storage_name(title, artist, ext, SONGS_DIR)
+            abs_path = os.path.join(SONGS_DIR, stored_name)
+            os.replace(tmp_path, abs_path)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+        cover_path = _save_cover(cover_file, song_id)
+        if not cover_path and use_thumbnail and downloaded.get("thumbnail_url"):
+            thumb = yt_import.download_thumbnail_bytes(downloaded["thumbnail_url"])
+            if thumb:
+                cover_path = _save_cover_bytes(thumb[0], thumb[1])
+
+        rel_path = os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
+
+        with db.get_conn() as conn:
+            conn.execute(
+                "INSERT INTO songs (id, title, artist, album, duration, file_path, cover_path) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (song_id, title, artist, album, duration, rel_path, cover_path),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO analytics (song_id) VALUES (?)",
+                (song_id,),
+            )
+            if artist:
+                conn.execute(
+                    "INSERT OR IGNORE INTO artists (name) VALUES (?)",
+                    (artist,),
+                )
+
+        return (
+            jsonify(
+                {
+                    "id": song_id,
+                    "title": title,
+                    "artist": artist,
+                    "album": album,
+                    "duration": duration,
+                    "file_path": rel_path,
+                    "cover_path": cover_path,
+                    "cover_url": f"/covers/{song_id}" if cover_path else None,
+                }
+            ),
+            201,
+        )
+
     @app.post("/songs/blank")
     def create_blank_song():
         """Metadata-only song: cover and title, no audio file, cannot be played."""
@@ -572,6 +680,75 @@ def create_app() -> Flask:
         stored_name = utils.safe_storage_name(row["title"] or "audio", row["artist"], ext, SONGS_DIR)
         abs_path = os.path.join(SONGS_DIR, stored_name)
         os.replace(tmp_path, abs_path)
+        rel_path = os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
+
+        with db.get_conn() as conn:
+            conn.execute(
+                "UPDATE songs SET file_path = ?, duration = ?, is_blank = 0 WHERE id = ?",
+                (rel_path, duration or 0, song_id),
+            )
+
+        return jsonify({
+            "id": song_id,
+            "title": row["title"],
+            "artist": row["artist"],
+            "album": row["album"],
+            "duration": duration or 0,
+            "file_path": rel_path,
+            "cover_path": row["cover_path"],
+            "cover_url": f"/covers/{song_id}" if row["cover_path"] else None,
+            "is_blank": 0,
+        })
+
+    @app.post("/songs/<song_id>/audio/url")
+    def attach_audio_from_url(song_id: str):
+        """Download audio from a URL and attach/replace it on an existing song."""
+        with db.get_conn() as conn:
+            row = conn.execute(
+                "SELECT id, title, artist, album, cover_path, is_blank, file_path "
+                "FROM songs WHERE id = ?",
+                (song_id,),
+            ).fetchone()
+        if not row:
+            return jsonify({"error": "song not found"}), 404
+
+        body = request.get_json(silent=True) or {}
+        url = (body.get("url") or "").strip()
+        try:
+            downloaded = yt_import.download_audio_from_url(url, SONGS_DIR)
+        except ValueError as e:
+            return jsonify({"error": str(e)}), 400
+        except yt_import.UrlImportError as e:
+            return jsonify({"error": str(e)}), 422
+
+        tmp_dir = downloaded["tmp_dir"]
+        tmp_path = downloaded["filepath"]
+        ext = downloaded["ext"]
+        try:
+            _, _, _, mt_duration = utils.extract_metadata(tmp_path)
+            duration = mt_duration if mt_duration is not None else downloaded.get("duration")
+
+            old_rel = row["file_path"] or ""
+            if old_rel:
+                with db.get_conn() as conn:
+                    other = conn.execute(
+                        "SELECT 1 FROM songs WHERE file_path = ? AND id != ? LIMIT 1",
+                        (old_rel, song_id),
+                    ).fetchone()
+                if not other:
+                    old_abs = os.path.join(BASE_DIR, old_rel)
+                    if os.path.isfile(old_abs):
+                        try:
+                            utils.recycle_path(old_abs)
+                        except OSError:
+                            pass
+
+            stored_name = utils.safe_storage_name(row["title"] or "audio", row["artist"], ext, SONGS_DIR)
+            abs_path = os.path.join(SONGS_DIR, stored_name)
+            os.replace(tmp_path, abs_path)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
         rel_path = os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
 
         with db.get_conn() as conn:

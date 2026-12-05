@@ -40,10 +40,28 @@ export async function uploadSong(file, metadata = {}, coverFile = null) {
   return request('POST', '/upload', { body: form, isFormData: true });
 }
 
+export async function previewUrlImport(url) {
+  return request('POST', '/import/preview', { body: { url } });
+}
+
+export async function importSongFromUrl(url, metadata = {}, coverFile = null) {
+  const form = new FormData();
+  form.append('url', url);
+  if (metadata.title) form.append('title', metadata.title);
+  if (metadata.artist) form.append('artist', metadata.artist);
+  if (metadata.album) form.append('album', metadata.album);
+  if (coverFile) form.append('cover', coverFile);
+  return request('POST', '/import/url', { body: form, isFormData: true });
+}
+
 export async function attachSongAudio(songId, file) {
   const form = new FormData();
   form.append('file', file);
   return request('POST', `/songs/${songId}/audio`, { body: form, isFormData: true });
+}
+
+export async function attachSongAudioFromUrl(songId, url) {
+  return request('POST', `/songs/${songId}/audio/url`, { body: { url } });
 }
 
 export async function removeSongAudio(songId) {

@@ -1,13 +1,13 @@
-import { createElement, useRef } from 'react';
-import { attachSongAudio, removeSongAudio } from '../api/client';
+import { createElement, useState } from 'react';
+import { removeSongAudio } from '../api/client';
+import AttachAudioModal from './AttachAudioModal';
 
 export function useAttachAudio(onChanged) {
-  const inputRef = useRef(null);
-  const songIdRef = useRef(null);
+  const [targetSong, setTargetSong] = useState(null);
 
-  const openPicker = (songId) => {
-    songIdRef.current = songId;
-    setTimeout(() => inputRef.current?.click(), 0);
+  const openPicker = (songOrId) => {
+    if (!songOrId) return;
+    setTargetSong(typeof songOrId === 'string' ? { id: songOrId } : songOrId);
   };
 
   const removeAudio = async (song) => {
@@ -21,27 +21,13 @@ export function useAttachAudio(onChanged) {
     }
   };
 
-  const onChange = async (e) => {
-    const file = e.target.files?.[0];
-    const songId = songIdRef.current;
-    e.target.value = '';
-    songIdRef.current = null;
-    if (!file || !songId) return;
-    try {
-      await attachSongAudio(songId, file);
-      await onChanged?.();
-    } catch (err) {
-      alert(`Could not update audio: ${err.message}`);
-    }
-  };
-
-  const input = createElement('input', {
-    type: 'file',
-    ref: inputRef,
-    accept: '.mp3,.wav,audio/mpeg,audio/wav',
-    style: { display: 'none' },
-    onChange,
-  });
+  const input = targetSong
+    ? createElement(AttachAudioModal, {
+        song: targetSong,
+        onClose: () => setTargetSong(null),
+        onAttached: onChanged,
+      })
+    : null;
 
   return { openPicker, removeAudio, input };
 }

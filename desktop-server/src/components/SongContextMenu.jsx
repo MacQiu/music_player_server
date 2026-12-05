@@ -45,7 +45,7 @@ export default function SongContextMenu({
       onClick={(e) => e.stopPropagation()}
     >
       {!!menu.song.is_blank && (
-        <button onClick={() => { onClose(); onAddAudio(menu.song.id); }}>Add Audio</button>
+        <button onClick={() => { const s = menu.song; onClose(); onAddAudio(s); }}>Add Audio</button>
       )}
       <button onClick={() => { onPlay(menu.song); onClose(); }}>Play</button>
       <button onClick={() => { onAddToQueue(menu.song); onClose(); }}>Add to Queue</button>
@@ -60,7 +60,7 @@ export default function SongContextMenu({
           )}
           {!menu.song.is_blank && (
             <>
-              <button onClick={() => { onClose(); onAddAudio(menu.song.id); }}>Replace Audio</button>
+              <button onClick={() => { const s = menu.song; onClose(); onAddAudio(s); }}>Replace Audio</button>
               {onRemoveAudio && (
                 <button onClick={() => { const s = menu.song; onClose(); onRemoveAudio(s); }}>Remove Audio</button>
               )}

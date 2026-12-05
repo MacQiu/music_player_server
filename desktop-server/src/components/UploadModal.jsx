@@ -1,9 +1,17 @@
 import { useState, useRef, useMemo } from 'react';
-import { uploadSong, createBlankSong, deleteCoverFile } from '../api/client';
+import {
+  uploadSong,
+  importSongFromUrl,
+  previewUrlImport,
+  createBlankSong,
+  deleteCoverFile,
+} from '../api/client';
 
 export default function UploadModal({ onClose, onUploaded, songs = [] }) {
+  const [mode, setMode] = useState('file'); // 'file' | 'url' | 'placeholder'
   const [file, setFile] = useState(null);
-  const [placeholder, setPlaceholder] = useState(false);
+  const [url, setUrl] = useState('');
+  const [fetchingPreview, setFetchingPreview] = useState(false);
   const [cover, setCover] = useState(null);
   const [coverPreview, setCoverPreview] = useState(null);
   const [title, setTitle] = useState('');
@@ -38,8 +46,8 @@ export default function UploadModal({ onClose, onUploaded, songs = [] }) {
       const res = await fetch(`/api${song.cover_url}`);
       const blob = await res.blob();
       const ext = blob.type.split('/')[1] || 'jpg';
-      const file = new File([blob], `cover.${ext}`, { type: blob.type });
-      setCover(file);
+      const picked = new File([blob], `cover.${ext}`, { type: blob.type });
+      setCover(picked);
       setCoverPreview(URL.createObjectURL(blob));
       setShowExisting(false);
     } catch { /* ignore */ }
@@ -57,24 +65,62 @@ export default function UploadModal({ onClose, onUploaded, songs = [] }) {
     } catch { /* ignore */ }
   };
 
+  const handleFetchPreview = async () => {
+    const cleaned = url.trim();
+    if (!cleaned) {
+      setStatus({ ok: false, msg: 'Paste a link first' });
+      return;
+    }
+    setFetchingPreview(true);
+    setStatus({ ok: true, msg: 'Fetching link info...' });
+    try {
+      const meta = await previewUrlImport(cleaned);
+      if (meta.title && !title.trim()) setTitle(meta.title);
+      if (meta.artist && !artist.trim()) setArtist(meta.artist);
+      if (meta.album && !album.trim()) setAlbum(meta.album);
+      if (meta.thumbnail_url && !cover) setCoverPreview(meta.thumbnail_url);
+      setStatus({ ok: true, msg: `Found "${meta.title || 'audio'}"` });
+    } catch (err) {
+      setStatus({ ok: false, msg: err.message });
+    } finally {
+      setFetchingPreview(false);
+    }
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!placeholder && !file) {
+    if (mode === 'file' && !file) {
       setStatus({ ok: false, msg: 'Select an audio file first' });
       return;
     }
-    if (placeholder && !title.trim()) {
+    if (mode === 'url' && !url.trim()) {
+      setStatus({ ok: false, msg: 'Paste a link first' });
+      return;
+    }
+    if (mode === 'placeholder' && !title.trim()) {
       setStatus({ ok: false, msg: 'A placeholder needs a title' });
       return;
     }
     setUploading(true);
-    setStatus({ ok: true, msg: placeholder ? 'Saving placeholder...' : 'Uploading...' });
+    const workingMsg =
+      mode === 'placeholder'
+        ? 'Saving placeholder...'
+        : mode === 'url'
+          ? 'Downloading & converting audio...'
+          : 'Uploading...';
+    setStatus({ ok: true, msg: workingMsg });
     try {
-      const data = placeholder
-        ? await createBlankSong({ title, artist, album }, cover)
-        : await uploadSong(file, { title, artist, album }, cover);
-      setStatus({ ok: true, msg: `Uploaded "${data.title}"` });
+      let data;
+      if (mode === 'placeholder') {
+        data = await createBlankSong({ title, artist, album }, cover);
+      } else if (mode === 'url') {
+        data = await importSongFromUrl(url.trim(), { title, artist, album }, cover);
+      } else {
+        data = await uploadSong(file, { title, artist, album }, cover);
+      }
+      setStatus({ ok: true, msg: `${mode === 'url' ? 'Imported' : 'Uploaded'} "${data.title}"` });
       setFile(null);
+      setUrl('');
       setCover(null);
       setCoverPreview(null);
       setTitle('');
@@ -89,14 +135,57 @@ export default function UploadModal({ onClose, onUploaded, songs = [] }) {
     }
   };
 
+  const headerTitle =
+    mode === 'placeholder'
+      ? 'Add Placeholder'
+      : mode === 'url'
+        ? 'Import from Link'
+        : 'Upload Song';
+
+  const submitLabel = uploading
+    ? (mode === 'url' ? 'Importing...' : 'Saving...')
+    : (mode === 'placeholder' ? 'Add Placeholder' : mode === 'url' ? 'Import' : 'Upload');
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal__header">
-          <h3>{placeholder ? 'Add Placeholder' : 'Upload Song'}</h3>
+          <h3>{headerTitle}</h3>
           <button className="modal__close" onClick={onClose}>&times;</button>
         </div>
         <form onSubmit={handleSubmit} className="modal__body">
+          <div className="upload-modal__modes" role="tablist">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'file'}
+              className={`upload-modal__mode-btn${mode === 'file' ? ' is-active' : ''}`}
+              onClick={() => { setMode('file'); setStatus(null); }}
+              disabled={uploading}
+            >
+              Audio File
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'url'}
+              className={`upload-modal__mode-btn${mode === 'url' ? ' is-active' : ''}`}
+              onClick={() => { setMode('url'); setStatus(null); }}
+              disabled={uploading}
+            >
+              From Link
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'placeholder'}
+              className={`upload-modal__mode-btn${mode === 'placeholder' ? ' is-active' : ''}`}
+              onClick={() => { setMode('placeholder'); setStatus(null); }}
+              disabled={uploading}
+            >
+              Placeholder
+            </button>
+          </div>
           <div className="upload-modal__row">
             <div className="upload-modal__cover-col">
               <div className="upload-modal__cover" onClick={() => coverRef.current?.click()}>
@@ -126,12 +215,27 @@ export default function UploadModal({ onClose, onUploaded, songs = [] }) {
               )}
             </div>
             <div className="upload-modal__fields">
-              <label style={{ display: 'flex', alignItems: 'center', gap: '.4rem', fontSize: '.85rem' }}>
-                <input type="checkbox" checked={placeholder} onChange={(e) => setPlaceholder(e.target.checked)} />
-                Placeholder (cover only, no audio)
-              </label>
-              {!placeholder && (
+              {mode === 'file' && (
                 <input type="file" accept=".mp3,.wav" onChange={(e) => setFile(e.target.files[0])} />
+              )}
+              {mode === 'url' && (
+                <div className="upload-modal__url-row">
+                  <input
+                    type="url"
+                    placeholder="Paste link (YouTube, SoundCloud, ...)"
+                    value={url}
+                    onChange={(e) => setUrl(e.target.value)}
+                    disabled={uploading || fetchingPreview}
+                  />
+                  <button
+                    type="button"
+                    className="upload-modal__fetch-btn"
+                    onClick={handleFetchPreview}
+                    disabled={uploading || fetchingPreview || !url.trim()}
+                  >
+                    {fetchingPreview ? '...' : 'Fetch'}
+                  </button>
+                </div>
               )}
               <input placeholder="Title" value={title} onChange={(e) => setTitle(e.target.value)} />
               <input placeholder="Artist" value={artist} onChange={(e) => setArtist(e.target.value)} />
@@ -155,8 +259,8 @@ export default function UploadModal({ onClose, onUploaded, songs = [] }) {
             </div>
           )}
           <div className="modal__footer">
-            <button type="submit" className="btn btn--primary" disabled={uploading}>
-              {uploading ? 'Saving...' : (placeholder ? 'Add Placeholder' : 'Upload')}
+            <button type="submit" className="btn btn--primary" disabled={uploading || fetchingPreview}>
+              {submitLabel}
             </button>
           </div>
           {status && (
