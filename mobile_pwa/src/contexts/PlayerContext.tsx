@@ -71,6 +71,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const objectUrlRef = useRef<string | null>(null);
   const loadTokenRef = useRef(0);
   const unlockedRef = useRef(false);
+  const unlockingRef = useRef(false);
   const loadingAutoPlayRef = useRef(false);
   const failStreakRef = useRef(0);
   const restoredRef = useRef(false);
@@ -240,6 +241,8 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     if (!pendingSeekRef.current) setCurrentTime(0);
 
     if (autoPlay) {
+      unlockingRef.current = false;
+      audio.muted = false;
       audio.play().then(() => {
         loadingAutoPlayRef.current = false;
         unlockedRef.current = true;
@@ -261,12 +264,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     let lastPosUpdate = 0;
     let lastSave = 0;
     const onPlay = () => {
+      if (unlockingRef.current) return;
       loadingAutoPlayRef.current = false;
       setPlaying(true);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
     };
     const onPause = () => {
-      if (loadingAutoPlayRef.current) return;
+      if (unlockingRef.current || loadingAutoPlayRef.current) return;
       setPlaying(false);
       if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
       lastTickRef.current = null;
@@ -328,37 +332,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
   }, [flushListened, saveResume, updatePositionState]);
 
-  // Unlock the shared element on the first tap so later async play() calls are allowed.
-  // Runs in the bubble phase so handlers that already call play() directly win.
-  useEffect(() => {
-    const unlock = () => {
-      if (unlockedRef.current) return;
-      unlockedRef.current = true;
-      if (!audio.paused) return;
-      const hadSrc = !!audio.getAttribute('src');
-      const t = audio.currentTime;
-      if (!hadSrc) audio.src = SILENT_WAV;
-      const unlockSrc = audio.src;
-      audio.muted = true;
-      audio.play().then(() => {
-        // If a real track was loaded meanwhile, leave it playing.
-        if (audio.src === unlockSrc) {
-          audio.pause();
-          if (hadSrc) audio.currentTime = t;
-          else { audio.removeAttribute('src'); audio.load(); }
-        }
-        audio.muted = false;
-      }).catch(() => {
-        audio.muted = false;
-        unlockedRef.current = false;
-      });
-    };
-    document.addEventListener('touchend', unlock);
-    document.addEventListener('click', unlock);
-    return () => {
-      document.removeEventListener('touchend', unlock);
-      document.removeEventListener('click', unlock);
-    };
+  // Unlock the shared audio element synchronously inside an explicit playback gesture
+  // (playSong / toggle / jumpToQueueIndex) so subsequent async audio.play() calls are
+  // allowed on iOS Safari, without ever triggering playback on unrelated taps at startup.
+  const unlockAudioForPlay = useCallback(() => {
+    if (unlockedRef.current || !audio.paused) return;
+    unlockedRef.current = true;
+    unlockingRef.current = true;
+    audio.src = SILENT_WAV;
+    audio.muted = true;
+    audio.play().then(() => {
+      if (audio.src === SILENT_WAV || !shouldPlayRef.current) {
+        audio.pause();
+      }
+      audio.muted = false;
+      unlockingRef.current = false;
+    }).catch(() => {
+      audio.muted = false;
+      unlockingRef.current = false;
+      unlockedRef.current = false;
+    });
   }, []);
 
   useEffect(() => {
@@ -434,14 +427,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       originalSourceRef.current = null;
     }
     shouldPlayRef.current = true;
-    if (currentSongRef.current?.id === song.id && audio.getAttribute('src')) {
+    if (currentSongRef.current?.id === song.id && audio.getAttribute('src') && audio.src !== SILENT_WAV) {
       unlockedRef.current = true;
       audio.currentTime = 0;
       audio.play().catch(() => {});
     } else {
+      unlockAudioForPlay();
       setCurrentSong(song);
     }
-  }, [sourceList, flushListened]);
+  }, [sourceList, flushListened, unlockAudioForPlay]);
 
   const toggle = useCallback(() => {
     const song = currentSongRef.current;
@@ -453,12 +447,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     shouldPlayRef.current = true;
     if (!audio.getAttribute('src') || audio.src === SILENT_WAV) {
+      unlockAudioForPlay();
       loadSong(song, true, currentTime);
       return;
     }
     unlockedRef.current = true;
     audio.play().catch(() => {});
-  }, [loadSong, currentTime]);
+  }, [loadSong, currentTime, unlockAudioForPlay]);
 
   const seek = useCallback((time: number) => {
     lastTickRef.current = null;
@@ -543,6 +538,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     flushListened();
     failStreakRef.current = 0;
     shouldPlayRef.current = true;
+    unlockAudioForPlay();
     if (section === 'above') {
       setSourceIndex(index);
       setCurrentSong(sourceList[index]);
@@ -555,7 +551,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setSourceIndex(actualIdx);
       setCurrentSong(sourceList[actualIdx]);
     }
-  }, [sourceList, sourceIndex, manualQueue, flushListened]);
+  }, [sourceList, sourceIndex, manualQueue, flushListened, unlockAudioForPlay]);
 
   // Lock screen controls always call the latest handlers
   const actionsRef = useRef({ toggle, playNext, playPrevious, seek });
