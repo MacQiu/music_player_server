@@ -929,19 +929,20 @@ def create_app() -> Flask:
     @app.put("/artists/<path:name>/albums")
     def rename_artist_album(name: str):
         body = request.get_json(silent=True) or {}
-        old_album = (body.get("old_album") or "").strip()
+        raw_old_album = body.get("old_album") or ""
+        old_album = raw_old_album.strip()
         new_album = (body.get("new_album") or "").strip() or None
         is_blank_old = old_album in ("", "Unknown Album", "Singles")
         with db.get_conn() as conn:
             if is_blank_old:
                 conn.execute(
-                    "UPDATE songs SET album = ? WHERE artist = ? AND (album IS NULL OR album = '')",
-                    (new_album, name),
+                    "UPDATE songs SET album = ? WHERE artist = ? AND (album IS NULL OR album = '' OR album = ?)",
+                    (new_album, name, old_album),
                 )
             else:
                 conn.execute(
-                    "UPDATE songs SET album = ? WHERE artist = ? AND album = ?",
-                    (new_album, name, old_album),
+                    "UPDATE songs SET album = ? WHERE artist = ? AND (album = ? OR TRIM(album) = ?)",
+                    (new_album, name, raw_old_album, old_album),
                 )
             row = conn.execute("SELECT album_order FROM artists WHERE name = ?", (name,)).fetchone()
             if row and row["album_order"]:
@@ -951,7 +952,7 @@ def create_app() -> Flask:
                         target_label = new_album or "Unknown Album"
                         updated = []
                         for item in order:
-                            mapped = target_label if (item == old_album or (is_blank_old and item in ("Unknown Album", "Singles"))) else item
+                            mapped = target_label if (item == old_album or item == raw_old_album or (is_blank_old and item in ("Unknown Album", "Singles"))) else item
                             if mapped not in updated:
                                 updated.append(mapped)
                         conn.execute(
@@ -960,6 +961,7 @@ def create_app() -> Flask:
                         )
                 except (TypeError, ValueError):
                     pass
+            db.refresh_period_snapshots(conn)
         return jsonify({"ok": True, "album": new_album})
 
     @app.put("/artists/<path:name>")

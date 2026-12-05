@@ -28,6 +28,10 @@ export default function ArtistView({
   const [dragAlbumIdx, setDragAlbumIdx] = useState(null);
   const [editingArtist, setEditingArtist] = useState(false);
   const [artistInput, setArtistInput] = useState(artistName);
+  const [renamingAlbum, setRenamingAlbum] = useState(null); // oldAlbum string or null
+  const [albumInput, setAlbumInput] = useState('');
+  const [renamingSaving, setRenamingSaving] = useState(false);
+  const [renameError, setRenameError] = useState(null);
   const { openPicker, removeAudio, input: audioInput } = useAttachAudio(() => refreshSongs?.());
 
   useEffect(() => {
@@ -112,15 +116,31 @@ export default function ArtistView({
     }
   };
 
-  const handleRenameAlbum = async (oldAlbum) => {
-    const next = window.prompt('Rename album (updates all songs in this album):', oldAlbum === 'Unknown Album' ? '' : oldAlbum);
-    if (next === null) return;
-    const trimmed = next.trim();
-    if (trimmed === oldAlbum) return;
+  const openRenameAlbum = (oldAlbum) => {
+    setRenamingAlbum(oldAlbum);
+    setAlbumInput(oldAlbum === 'Unknown Album' ? '' : oldAlbum);
+    setRenameError(null);
+  };
+
+  const handleRenameAlbumSubmit = async (e) => {
+    e.preventDefault();
+    if (!renamingAlbum) return;
+    const trimmed = albumInput.trim();
+    if (trimmed === renamingAlbum || (!trimmed && renamingAlbum === 'Unknown Album')) {
+      setRenamingAlbum(null);
+      return;
+    }
+    setRenamingSaving(true);
+    setRenameError(null);
     try {
-      await renameArtistAlbum(artistName, oldAlbum, trimmed);
+      await renameArtistAlbum(artistName, renamingAlbum, trimmed);
       await Promise.all([refreshSongs?.(), refreshArtists?.()]);
-    } catch { /* ignore */ }
+      setRenamingAlbum(null);
+    } catch (err) {
+      setRenameError(err.message || 'Could not rename album');
+    } finally {
+      setRenamingSaving(false);
+    }
   };
 
   const handleImageUpload = async (e) => {
@@ -365,9 +385,40 @@ export default function ArtistView({
           <button onClick={() => { const a = albumMenu.album; setAlbumMenu(null); if (a.songs.length) playSong(a.songs[0], a.songs); }}>
             Play Album
           </button>
-          <button onClick={() => { const a = albumMenu.album; setAlbumMenu(null); handleRenameAlbum(a.name); }}>
-            Rename Album
-          </button>
+          {devMode && (
+            <button onClick={() => { const a = albumMenu.album; setAlbumMenu(null); openRenameAlbum(a.name); }}>
+              Rename Album
+            </button>
+          )}
+        </div>
+      )}
+
+      {renamingAlbum && (
+        <div className="modal-backdrop" onClick={() => !renamingSaving && setRenamingAlbum(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <div className="modal__header">
+              <h3>Rename Album</h3>
+              <button className="modal__close" onClick={() => setRenamingAlbum(null)} disabled={renamingSaving}>&times;</button>
+            </div>
+            <form onSubmit={handleRenameAlbumSubmit} className="modal__body">
+              <p className="attach-modal__subtitle">Updates all songs in &ldquo;{renamingAlbum}&rdquo;</p>
+              <div className="upload-modal__fields">
+                <input
+                  placeholder="Album name (leave blank for Unknown Album)"
+                  value={albumInput}
+                  onChange={(e) => setAlbumInput(e.target.value)}
+                  disabled={renamingSaving}
+                  autoFocus
+                />
+              </div>
+              <div className="modal__footer">
+                <button type="submit" className="btn btn--primary" disabled={renamingSaving}>
+                  {renamingSaving ? 'Saving...' : 'Save'}
+                </button>
+              </div>
+              {renameError && <p className="msg msg--err">{renameError}</p>}
+            </form>
+          </div>
         </div>
       )}
 

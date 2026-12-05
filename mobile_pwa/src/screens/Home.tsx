@@ -59,6 +59,9 @@ export default function HomeScreen() {
   const { push } = useNav();
   const [showNewPlaylist, setShowNewPlaylist] = useState(false);
   const [newName, setNewName] = useState('');
+  const [playlistLimit, setPlaylistLimit] = useState(4);
+  const [artistLimit, setArtistLimit] = useState(4);
+  const [wrappedLimit, setWrappedLimit] = useState(4);
 
   const onRefresh = useCallback(async () => { await refreshAll(); }, [refreshAll]);
 
@@ -149,12 +152,16 @@ export default function HomeScreen() {
 
         <SectionHeader title="Playlists" />
         <CardRow>
-          {userPlaylists.map(p => (
+          {userPlaylists.slice(0, playlistLimit).map(p => (
             <Card key={p.id} title={p.name}
               subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
               coverUrl={p.cover_url} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion}
               onPress={() => push({ name: 'playlist', id: p.id })} />
           ))}
+          {userPlaylists.length > playlistLimit && (
+            <Card title="Show More" subtitle={`${userPlaylists.length - playlistLimit} more`}
+              placeholder="•••" dashed onPress={() => setPlaylistLimit(n => n + 5)} />
+          )}
           <Card title="New Playlist" subtitle="" placeholder="+"
             dashed onPress={() => setShowNewPlaylist(true)} />
         </CardRow>
@@ -172,13 +179,17 @@ export default function HomeScreen() {
           <>
             <SectionHeader title="Artists" />
             <CardRow>
-              {derivedArtists.map((a: any) => (
+              {derivedArtists.slice(0, artistLimit).map((a: any) => (
                 <Card key={a.name} title={a.name}
                   subtitle={`${a.song_count} song${a.song_count !== 1 ? 's' : ''}`}
                   coverUrl={a.image_url} cacheKey={`artist_${a.name}`} round placeholder={'\uD83C\uDFA4'}
                   imgVersion={imgVersion}
                   onPress={() => push({ name: 'artist', artist: a.name })} />
               ))}
+              {derivedArtists.length > artistLimit && (
+                <Card title="Show More" subtitle={`${derivedArtists.length - artistLimit} more`}
+                  round placeholder="•••" dashed onPress={() => setArtistLimit(n => n + 5)} />
+              )}
             </CardRow>
           </>
         )}
@@ -187,12 +198,16 @@ export default function HomeScreen() {
           <>
             <SectionHeader title="Wrapped" />
             <CardRow>
-              {wrappedPlaylists.map(p => (
+              {wrappedPlaylists.slice(0, wrappedLimit).map(p => (
                 <Card key={p.id} title={p.name}
                   subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
                   coverUrl={p.cover_url} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion} placeholder={'\uD83C\uDF81'}
                   onPress={() => push({ name: 'playlist', id: p.id })} />
               ))}
+              {wrappedPlaylists.length > wrappedLimit && (
+                <Card title="Show More" subtitle={`${wrappedPlaylists.length - wrappedLimit} more`}
+                  placeholder="•••" dashed onPress={() => setWrappedLimit(n => n + 5)} />
+              )}
             </CardRow>
           </>
         )}
