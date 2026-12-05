@@ -29,8 +29,12 @@ export default function Home({ songs, analytics, playlists, artists, onPlay, onR
   const recommendations = analytics?.recommendations ?? [];
 
   const isPlaybackPlaylist = (name) => /^Your \d{4} Playback$/.test(name);
+  const playbackYear = (name) => Number((/^Your (\d{4}) Playback$/.exec(name) || [])[1] || 0);
   const userPlaylists = useMemo(() => (playlists || []).filter(p => !isPlaybackPlaylist(p.name)), [playlists]);
-  const wrappedPlaylists = useMemo(() => (playlists || []).filter(p => isPlaybackPlaylist(p.name)), [playlists]);
+  const wrappedPlaylists = useMemo(
+    () => (playlists || []).filter(p => isPlaybackPlaylist(p.name)).sort((a, b) => playbackYear(b.name) - playbackYear(a.name)),
+    [playlists],
+  );
 
   const handleCreate = async () => {
     const name = newName.trim();

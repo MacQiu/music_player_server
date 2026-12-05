@@ -276,11 +276,18 @@ mobile_pwa/
     │   └── PlayerContext.tsx   # <audio> playback, queue, shuffle/repeat, Media Session, resume
     ├── navigation/Navigator.tsx# tabs + modal stack wired to browser history (swipe back works)
     ├── storage/                # IndexedDB: db, songStorage, lyricsCache, playlogQueue
-    ├── components/             # MiniPlayer, CoverImage, SongRow, SelectionBar, Sheet, ...
+    ├── components/             # MiniPlayer, CoverImage, SongRow, SelectionBar (portaled),
+    │                           # Sheet, AddToPlaylistOverlay, EditSongSheet, ...
     ├── hooks/                  # useMultiSelect, usePress (long-press), useCachedImage
     └── screens/                # Home, Library, Analytics, Sync, Player, Queue, Lyrics,
-                                # Upload, Settings, Playlist, Artist
+                                # Upload, Settings, Playlist, Artist, Album
 ```
+
+## UI & Library Behavior
+
+- **Home screen (`Home.tsx`):** Recently Played (4 tracks), Recommended (up to 5 tracks), and horizontal rows for **Playlists**, **Artists**, and **Wrapped** — each starting at **4 cards** with a dashed **Show More** card that loads **5 more** per tap. User playlists appear oldest-first (`created_at ASC`), while **Wrapped** playlists are sorted **descending by year** (most recent first) on both Home and Library.
+- **Song rows:** Track duration (`m:ss`) is displayed to the left of the `...` menu button across Library, Playlist, Artist, and Album screens (hidden on blank tracks and during multi-select).
+- **Multi-select & playlists:** `SelectionBar` is portaled to `document.body` above `MiniPlayer` and `TabBar` so batch actions (**Add to Playlist**, **Download**, **Delete Local**, **Remove**) are never obscured. Read-only **Wrapped** playlists are excluded from all "Add to Playlist" sheets.
 
 ## Differences from the Expo app
 

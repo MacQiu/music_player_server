@@ -19,6 +19,7 @@ No external services. SQLite only.
 app.py                # Flask app + all routes
 db.py                 # SQLite connection + schema + idempotent upsert
 utils.py              # filename safety, UUIDs, mutagen metadata
+yt_import.py          # yt-dlp URL preview, audio download, and thumbnail fetch
 requirements.txt
 data/
   music.db            # created on first run
@@ -38,8 +39,8 @@ desktop-server/       # Vite + React SPA (desktop hub UI)
     constants/
       colors.js       # Singer color palette (15 colors)
     components/       # DesktopLayout, Sidebar, DesktopPlayer, Player,
-                      # UploadModal, ServerModal, NowPlayingPanel,
-                      # LyricsOverlay, LyricsEditor, PlaylistView,
+                      # UploadModal, AttachAudioModal, ServerModal, NowPlayingPanel,
+                      # LyricsOverlay, LyricsEditor, PlaylistView, AlbumView,
                       # ArtistView, SearchView, SongView, GridCard,
                       # MobilePlayerOverlay, MobileQueueOverlay
     pages/            # Home, Library, Analytics, Sync (mobile)
@@ -189,6 +190,8 @@ All responses are JSON. Errors look like `{"error": "..."}`.
 | `GET` | `/ping` | Health check + UTC time |
 | `GET` | `/songs` | List all songs (ordered by `sort_order`, then newest first; includes `cover_url` and `downloaded` flag) |
 | `POST` | `/upload` | Multipart upload: `file` (required), `cover` (optional image), `title`, `artist`, `album`, `duration` |
+| `POST` | `/import/preview` | Fetch metadata preview (`title`, `artist`, `album`, `duration`, `thumbnail_url`) from a media URL via `yt-dlp` without downloading |
+| `POST` | `/import/url` | Download best audio from a URL via `yt-dlp` (converts to 320 kbps `.mp3` when `ffmpeg`/`ffprobe` are installed), save cover or thumbnail, and add to library |
 | `GET` | `/download/<song_id>` | Stream audio file |
 | `DELETE` | `/songs/<song_id>` | Delete song, analytics, cover (if not shared), and audio file |
 | `PUT` | `/songs/order` | Reorder library: `{"song_ids": ["id1", "id2", ...]}` |
@@ -208,13 +211,14 @@ All responses are JSON. Errors look like `{"error": "..."}`.
 | `GET` | `/artists` | List all artists with image URLs, image positions, and song counts |
 | `POST` | `/artists/<name>/image` | Upload artist profile image (`image` file field) |
 | `PUT` | `/artists/<name>/position` | Update artist image position: `{ "image_position": "...", "image_position_mobile": "..." }` (at least one required) |
+| `PUT` | `/artists/<name>/albums` | Rename an album across all of an artist's songs: `{ "old_album": "...", "new_album": "..." }` (also updates `album_order` and period snapshots) |
 | `GET` | `/artist-image/<name>` | Serve artist image |
 
 ### Playlists
 
 | Method | Path | Description |
 |--------|------|-------------|
-| `GET` | `/playlists` | List all playlists with song counts and cover URLs |
+| `GET` | `/playlists` | List all playlists (ordered by `created_at ASC` so new playlists appear on the right) with song counts and cover URLs |
 | `POST` | `/playlists` | Create playlist `{"name": "..."}` |
 | `GET` | `/playlists/<id>` | Get playlist with ordered songs. Wrapped playlists include `is_wrapped: true` and per-song `play_count`/`total_time` |
 | `PUT` | `/playlists/<id>` | Rename playlist `{"name": "..."}` |
@@ -238,7 +242,9 @@ All responses are JSON. Errors look like `{"error": "..."}`.
 | `GET` | `/analytics/wrapped?year=YYYY` | Yearly stats (Dec 1 of year-1 to Nov 30 of year): top songs, top artists, total plays and time |
 | `GET` | `/analytics/periods?type=week\|month\|year&key=` | Stored week/month/year snapshots. Week and month are kept for the current calendar year only; yearly snapshots are kept permanently |
 | `POST` | `/songs/blank` | Create a placeholder song (title, artist, album, optional cover) with no audio |
-| `POST` | `/songs/<id>/audio` | Attach an `.mp3` or `.wav` to a placeholder. Keeps the same song, cover, and lyrics, and clears the placeholder flag |
+| `POST` | `/songs/<id>/audio` | Attach or replace `.mp3`/`.wav` audio on a song. Keeps the same song, cover, and lyrics, and clears the placeholder flag |
+| `POST` | `/songs/<id>/audio/url` | Download audio from a URL via `yt-dlp` and attach/replace it on an existing or placeholder song |
+| `DELETE` | `/songs/<id>/audio` | Remove the audio file from a song, turning it back into a blank placeholder |
 
 ### Lyrics (Multi-Set)
 
@@ -294,10 +300,12 @@ statistics, and creating wrapped playlists.
   artists, and wrapped playlists; inline create playlist; Dev chip appears when
   developer mode is active. Collapsed: narrow column of thumbnail icons for
   quick access. Currently-playing artist is highlighted.
-- **Main content**: Home (recently played, artists with image upload, playlists,
-  recommended cards), Library (searchable song table with drag-and-drop manual
-  reordering, column sorting for title/artist/album/duration, right-click
-  context menu for play/queue/set cover/add to playlist), Analytics (stat
+- **Main content**: Home (recently played, recommended cards capped at 5, plus
+  playlists, artists, and wrapped sections each capped at 4 cards with a **Show
+  More** card loading 5 more; Wrapped sorted descending by year), Library
+  (searchable song table with drag-and-drop manual reordering, column sorting
+  for title/artist/album/duration, right-click context menu for play/queue/set
+  cover/add or replace audio/add to playlist), Analytics (stat
   cards + recharts charts + yearly wrapped section with year selector,
   read-only), Dev Tools (test data management, wrapped playlist creation,
   empty playback playlist builder)
@@ -327,8 +335,11 @@ statistics, and creating wrapped playlists.
   Romanized, Translated) with a tab bar to switch between them. Color-coded
   singer highlighting with a toggleable legend sidebar. Includes a lyrics
   editor with line-level timestamping, color assignment, and set management.
-- **Upload modal**: audio file + cover image upload with preview. Includes a
-  picker to select from existing cover images to avoid re-uploading duplicates.
+- **Upload modal**: 3-mode switcher (**Audio File**, **From Link**,
+  **Placeholder**) with cover preview and existing cover picker. **From Link**
+  uses `yt-dlp` with an optional **Fetch** preview to pre-fill title, artist,
+  album, and thumbnail before importing. Existing and blank tracks can also
+  attach/replace audio via file or link using the **Add/Replace Audio** modal.
   Covers can be deleted from the library via a delete button on each thumbnail.
 - **Server modal**: server status, sync, fetch, analytics refresh
 - **Navigation**: view history with back navigation on detail pages (playlist,
@@ -566,8 +577,10 @@ orange repeat-one style).
 
 - CORS is open, fine on a trusted home network. Do not expose publicly
   without adding auth.
-- Max upload: 100 MB. Only `.mp3` and `.wav` audio. Cover images accept
-  `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`.
+- Max upload: 100 MB. Direct uploads accept `.mp3` and `.wav`; URL imports via
+  `yt-dlp` convert to 320 kbps `.mp3` when `ffmpeg`/`ffprobe` are on `PATH`
+  (or pointed to via `SPECTRUM_FFMPEG_LOCATION`), falling back to native `.m4a`
+  otherwise. Cover images accept `.jpg`, `.jpeg`, `.png`, `.gif`, `.webp`.
 - `data/music.db` and `storage/` are gitignored; delete them to reset.
 
 ## Move to another laptop

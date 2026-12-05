@@ -11,7 +11,7 @@ import { useNav } from '../navigation/Navigator';
 import { uploadCover, addSongToPlaylist } from '../api/client';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { pickFile } from '../utils/pickFile';
-import { isPlaybackPlaylist } from '../utils/format';
+import { isPlaybackPlaylist, playbackYear } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { Song } from '../types';
 
@@ -66,7 +66,10 @@ export default function LibraryScreen() {
     }
 
     if (filter === 'all' || filter === 'wrapped') {
-      playlists.filter(p => isPlaybackPlaylist(p.name)).forEach(p => {
+      playlists
+        .filter(p => isPlaybackPlaylist(p.name))
+        .sort((a, b) => playbackYear(b.name) - playbackYear(a.name))
+        .forEach(p => {
         if (!q || p.name.toLowerCase().includes(q)) {
           items.push({
             type: 'wrapped', id: `pl-${p.id}`, name: p.name,
@@ -285,11 +288,11 @@ export default function LibraryScreen() {
           onClick={() => { if (menuSong) handleSetCover(menuSong); }} />
         <SheetItem icon={<IoDownload size={20} />} label={menuSong?.downloaded ? 'Remove Download' : 'Download'}
           onClick={() => { if (menuSong) handleToggleDownload(menuSong); }} />
-        {playlists.length > 0 && online && (
+        {playlists.filter(p => !isPlaybackPlaylist(p.name)).length > 0 && online && (
           <>
             <SheetDivider />
             <div className="sheet-section-label">Add to Playlist</div>
-            {playlists.map(p => (
+            {playlists.filter(p => !isPlaybackPlaylist(p.name)).map(p => (
               <SheetItem key={p.id} icon={<IoMusicalNotes size={16} color={Colors.textMuted} />} label={p.name}
                 onClick={() => { if (menuSong) handleAddToPlaylist(p.id, menuSong.id); }} />
             ))}
@@ -301,10 +304,13 @@ export default function LibraryScreen() {
 
       <Sheet open={showPlaylistPicker} onClose={() => setShowPlaylistPicker(false)}
         title={`Add ${multiSelect.selectedCount} song${multiSelect.selectedCount !== 1 ? 's' : ''} to...`}>
-        {playlists.map(p => (
+        {playlists.filter(p => !isPlaybackPlaylist(p.name)).map(p => (
           <SheetItem key={p.id} icon={<IoMusicalNotes size={20} color={Colors.accent} />} label={p.name}
             onClick={() => handleBatchAddToPlaylist(p.id)} disabled={batchBusy} />
         ))}
+        {playlists.filter(p => !isPlaybackPlaylist(p.name)).length === 0 && (
+          <div className="muted" style={{ padding: 'var(--sp-md)' }}>No playlists yet</div>
+        )}
         <SheetDivider />
         <SheetItem label="Cancel" color={Colors.textMuted} onClick={() => setShowPlaylistPicker(false)} />
       </Sheet>

@@ -5,7 +5,7 @@ import { useData } from '../contexts/DataContext';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useNav } from '../navigation/Navigator';
 import { createPlaylist } from '../api/client';
-import { isPlaybackPlaylist } from '../utils/format';
+import { isPlaybackPlaylist, playbackYear } from '../utils/format';
 import WrappedSyncBanner from '../components/WrappedSyncBanner';
 
 function HorizontalCard({ title, coverUrl, songId, onPress, imgVersion }: any) {
@@ -88,7 +88,10 @@ export default function HomeScreen() {
 
   const recommendations = analytics?.recommendations ?? [];
   const userPlaylists = useMemo(() => (playlists || []).filter(p => !isPlaybackPlaylist(p.name)), [playlists]);
-  const wrappedPlaylists = useMemo(() => (playlists || []).filter(p => isPlaybackPlaylist(p.name)), [playlists]);
+  const wrappedPlaylists = useMemo(
+    () => (playlists || []).filter(p => isPlaybackPlaylist(p.name)).sort((a, b) => playbackYear(b.name) - playbackYear(a.name)),
+    [playlists],
+  );
 
   const handleCreate = async () => {
     const name = newName.trim();

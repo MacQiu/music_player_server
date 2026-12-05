@@ -891,9 +891,8 @@ section { margin-bottom: 1.5rem; }
   display: none;
   align-items: center;
   gap: .6rem;
-  padding: .6rem 1rem;
   position: sticky;
-  top: 0;
+  top: -1.5rem;
   background: var(--surface);
   z-index: 10;
   border-radius: 10px 10px 0 0;

@@ -394,8 +394,8 @@ export default function ArtistView({
       )}
 
       {renamingAlbum && (
-        <div className="modal-backdrop" onClick={() => !renamingSaving && setRenamingAlbum(null)}>
-          <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-backdrop">
+          <div className="modal">
             <div className="modal__header">
               <h3>Rename Album</h3>
               <button className="modal__close" onClick={() => setRenamingAlbum(null)} disabled={renamingSaving}>&times;</button>
