@@ -26,6 +26,8 @@ import sqlite3
 import time
 import zipfile
 from urllib.parse import quote as url_quote
+import urllib.error
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict
 
@@ -1615,6 +1617,58 @@ def create_app() -> Flask:
         cs = int((seconds % 1) * 100)
         return f"{m:02d}:{s:02d}.{cs:02d}"
 
+    @app.post("/lyrics/import-lrclib")
+    def import_lrclib_lyrics():
+        """Fetch synced (or plain) lyrics from lrclib.net by track URL or numeric ID."""
+        body = request.get_json(silent=True) or {}
+        raw = (body.get("url") or body.get("id") or "").strip()
+        if not raw:
+            return jsonify({"error": "LRCLIB link or track ID is required"}), 400
+
+        m = re.search(r"(?:^|/tracks/|/api/get/)(\d+)(?:[/?#]|$)", raw)
+        if not m:
+            return jsonify({"error": "Invalid LRCLIB link. Expected e.g. https://lrclib.net/tracks/23186228"}), 400
+        track_id = m.group(1)
+
+        api_url = f"https://lrclib.net/api/get/{track_id}"
+        req = urllib.request.Request(
+            api_url,
+            headers={
+                "User-Agent": "SpectrumMusicServer/1.0",
+                "Lrclib-Client": "SpectrumMusicServer/1.0",
+                "Accept": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return jsonify({"error": f"LRCLIB track {track_id} not found"}), 404
+            return jsonify({"error": f"LRCLIB returned HTTP {e.code}"}), 502
+        except Exception as e:
+            return jsonify({"error": f"Could not reach lrclib.net: {e}"}), 502
+
+        synced = (payload.get("syncedLyrics") or "").strip()
+        plain = (payload.get("plainLyrics") or "").strip()
+        lyrics = synced or plain
+        if not lyrics:
+            if payload.get("instrumental"):
+                return jsonify({"error": "This LRCLIB track is marked as instrumental (no lyrics)"}), 422
+            return jsonify({"error": "No lyrics available for this LRCLIB track"}), 404
+
+        return jsonify({
+            "id": payload.get("id"),
+            "track_name": payload.get("trackName") or payload.get("name"),
+            "artist_name": payload.get("artistName"),
+            "album_name": payload.get("albumName"),
+            "duration": payload.get("duration"),
+            "has_synced": bool(synced),
+            "synced_lyrics": synced,
+            "plain_lyrics": plain,
+            "lyrics": lyrics,
+        })
+
     @app.get("/lyrics/<song_id>")
     def list_lyric_sets(song_id: str):
         with db.get_conn() as conn:
@@ -1625,6 +1679,20 @@ def create_app() -> Flask:
             ).fetchall()
         return jsonify({"sets": [dict(r) for r in rows]})
 
+    @app.put("/lyrics/<song_id>/order")
+    def reorder_lyric_sets(song_id: str):
+        body = request.get_json(silent=True) or {}
+        set_ids = body.get("set_ids")
+        if not isinstance(set_ids, list) or not all(isinstance(x, str) for x in set_ids):
+            return jsonify({"error": "set_ids must be a list of strings"}), 400
+        with db.get_conn() as conn:
+            for pos, sid in enumerate(set_ids):
+                conn.execute(
+                    "UPDATE lyric_sets SET position = ? WHERE id = ? AND song_id = ?",
+                    (pos, sid, song_id),
+                )
+        return jsonify({"ok": True})
+
     @app.post("/lyrics/<song_id>")
     def create_lyric_set(song_id: str):
         data = request.get_json(silent=True) or {}
@@ -1632,7 +1700,8 @@ def create_app() -> Flask:
         lrc_text = data.get("lyrics", "")
         auto_sync_from = data.get("auto_sync_from")
 
-        if auto_sync_from:
+        has_timestamps = bool(re.search(r"^\[\d{2}:\d{2}\.\d{2,3}\]", lrc_text, re.MULTILINE))
+        if auto_sync_from and not has_timestamps:
             with db.get_conn() as conn:
                 src_row = conn.execute(
                     "SELECT label FROM lyric_sets WHERE id = ? AND song_id = ?",

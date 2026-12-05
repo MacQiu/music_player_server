@@ -1352,8 +1352,8 @@ section { margin-bottom: 1.5rem; }
 .lyrics-overlay__body { flex: 1; overflow-y: auto; padding: 2rem; display: flex; align-items: flex-start; justify-content: center; }
 .lyrics-overlay__text { font-family: inherit; font-size: 1.1rem; line-height: 2; white-space: pre-wrap; text-align: center; color: var(--text); margin: auto 0; }
 .lyrics-synced { width: 100%; max-width: 600px; margin: auto 0; }
-.lyrics-synced__line { font-size: 1.1rem; line-height: 2; text-align: center; color: hsla(0,0%,100%,.3); transition: color .3s, font-size .3s, opacity .3s; opacity: 1; padding: .15rem 0; }
-.lyrics-synced__line--active { color: #fff; font-size: 1.4rem; font-weight: 700; opacity: 1; }
+.lyrics-synced__line { font-size: 1.35rem; font-weight: 700; line-height: 1.65; text-align: center; color: hsla(0,0%,100%,.3); transform: scale(0.84); transform-origin: center; transition: color .25s ease, transform .25s ease, opacity .25s ease; will-change: transform; opacity: 1; padding: .2rem 0; }
+.lyrics-synced__line--active { color: #fff; transform: scale(1); opacity: 1; }
 .lyrics-synced__line--past { color: hsla(0,0%,100%,.5); opacity: 1; }
 
 /* Lyrics editor */

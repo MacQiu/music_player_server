@@ -284,6 +284,14 @@ export async function deleteLyricSet(songId, setId) {
   return request('DELETE', `/lyrics/${songId}/${setId}`);
 }
 
+export async function reorderLyricSets(songId, setIds) {
+  return request('PUT', `/lyrics/${songId}/order`, { body: { set_ids: setIds } });
+}
+
+export async function importLrclibLyrics(url) {
+  return request('POST', '/lyrics/import-lrclib', { body: { url } });
+}
+
 export async function getSetColors(songId, setId) {
   return request('GET', `/lyrics/${songId}/${setId}/colors`);
 }
