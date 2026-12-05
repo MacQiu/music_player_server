@@ -75,7 +75,7 @@ function TabBar() {
 }
 
 const DOCKED_ROUTES = new Set(['playlist', 'artist', 'album']);
-const SWIPE_DOWN_ROUTES = new Set(['playlist', 'artist', 'album', 'queue', 'lyrics']);
+const SWIPE_DOWN_ROUTES = new Set(['playlist', 'artist', 'album', 'queue', 'lyrics', 'upload', 'settings']);
 
 function ModalLayer({ entry, index, tabHidden = false }: { entry: StackEntry; index: number; tabHidden?: boolean }) {
   const { back } = useNav();

@@ -62,7 +62,9 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
   const [error, setError] = useState(null);
   const [showEditor, setShowEditor] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [autoFollow, setAutoFollow] = useState(true);
   const lineRefs = useRef([]);
+  const programmaticScrollUntilRef = useRef(0);
 
   const fetchSets = useCallback(() => {
     if (!song) return;
@@ -126,10 +128,39 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
   }, [parsed, currentTime]);
 
   useEffect(() => {
-    if (activeIdx >= 0 && activeIdx <= lastTimedIdx && lineRefs.current[activeIdx]) {
-      lineRefs.current[activeIdx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setAutoFollow(true);
+  }, [song?.id, activeSetId]);
+
+  const scrollToActive = useCallback((idx) => {
+    if (idx < 0 || !lineRefs.current[idx]) return;
+    programmaticScrollUntilRef.current = Date.now() + 700;
+    lineRefs.current[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
+  useEffect(() => {
+    if (!autoFollow) return;
+    if (activeIdx >= 0 && activeIdx <= lastTimedIdx) {
+      scrollToActive(activeIdx);
     }
-  }, [activeIdx, lastTimedIdx]);
+  }, [activeIdx, lastTimedIdx, autoFollow, scrollToActive]);
+
+  const handleUserScrollIntent = () => {
+    if (!parsed?.hasTimes) return;
+    programmaticScrollUntilRef.current = 0;
+    if (autoFollow) setAutoFollow(false);
+  };
+
+  const handleBodyScroll = () => {
+    if (!parsed?.hasTimes) return;
+    if (Date.now() > programmaticScrollUntilRef.current && autoFollow) {
+      setAutoFollow(false);
+    }
+  };
+
+  const returnToCurrentLyric = () => {
+    setAutoFollow(true);
+    if (activeIdx >= 0) scrollToActive(activeIdx);
+  };
 
   const hasLegend = Object.keys(legend).length > 0;
 
@@ -138,7 +169,7 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
       <LyricsEditor
         song={song}
         audioRef={audioRef}
-        onClose={() => setShowEditor(false)}
+        onClose={() => { setShowEditor(false); fetchSets(); setRefreshKey(k => k + 1); }}
         onSaved={() => { setShowEditor(false); fetchSets(); setRefreshKey(k => k + 1); }}
       />
     );
@@ -168,6 +199,11 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
       <div className="lyrics-overlay__header">
         <h3>{song.title} — Lyrics</h3>
         <div style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
+          {!autoFollow && parsed?.hasTimes && activeIdx >= 0 && (
+            <button className="btn btn--sm btn--primary" onClick={returnToCurrentLyric}>
+              Current Lyric
+            </button>
+          )}
           {hasLegend && (
             <button className="btn btn--sm btn--ghost" onClick={() => setShowLegend(v => !v)} title="Toggle Legend">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
@@ -199,7 +235,12 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
       )}
 
       <div className="lyrics-overlay__body-wrap">
-        <div className="lyrics-overlay__body">
+        <div
+          className="lyrics-overlay__body"
+          onWheel={handleUserScrollIntent}
+          onTouchMove={handleUserScrollIntent}
+          onScroll={handleBodyScroll}
+        >
           {parsed && parsed.hasTimes ? (
             <div className="lyrics-synced">
               {parsed.lines.map((line, i) => renderLine(line, i))}

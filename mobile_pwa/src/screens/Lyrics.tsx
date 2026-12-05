@@ -1,13 +1,10 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { IoChevronDown, IoClose, IoInformationCircle, IoCreate } from 'react-icons/io5';
+import { IoChevronDown, IoClose, IoInformationCircle } from 'react-icons/io5';
 import Header from '../components/Header';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useData } from '../contexts/DataContext';
 import { useNav } from '../navigation/Navigator';
-import {
-  getLyricSets, getLyricSetText, getLegend, getSetColors,
-  createLyricSet, updateLyricSet, saveSetColors,
-} from '../api/client';
+import { getLyricSets, getLyricSetText, getLegend, getSetColors } from '../api/client';
 import {
   cacheLyricSets, getCachedLyricSets,
   cacheLyricText, getCachedLyricText,
@@ -80,13 +77,6 @@ function getSegmentColor(colorName: string | null, state: string) {
   return '#666';
 }
 
-function fmtTs(seconds: number) {
-  const m = Math.floor(seconds / 60).toString().padStart(2, '0');
-  const s = Math.floor(seconds % 60).toString().padStart(2, '0');
-  const ms = Math.floor((seconds % 1) * 100).toString().padStart(2, '0');
-  return `${m}:${s}.${ms}`;
-}
-
 export default function LyricsScreen() {
   const { back } = useNav();
   const { currentSong, currentTime, seek } = usePlayer();
@@ -98,17 +88,9 @@ export default function LyricsScreen() {
   const [legend, setLegendState] = useState<any>({});
   const [showLegend, setShowLegend] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<'view' | 'edit'>('view');
-  const [editLines, setEditLines] = useState<{ time: number | null; text: string }[]>([]);
-  const [textInput, setTextInput] = useState('');
-  const [showTextEdit, setShowTextEdit] = useState(false);
-  const [syncing, setSyncing] = useState(false);
-  const [syncIdx, setSyncIdx] = useState(-1);
-  const [saving, setSaving] = useState(false);
-  const [showNewSet, setShowNewSet] = useState(false);
-  const [newLabel, setNewLabel] = useState('');
-  const [newLyricsText, setNewLyricsText] = useState('');
+  const [autoFollow, setAutoFollow] = useState(true);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const programmaticScrollUntilRef = useRef(0);
 
   const song = currentSong;
 
@@ -248,77 +230,36 @@ export default function LyricsScreen() {
   }, [parsed, currentTime]);
 
   useEffect(() => {
-    if (mode !== 'view' || activeIdx < 0) return;
-    lineRefs.current[activeIdx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, [activeIdx, mode]);
+    setAutoFollow(true);
+  }, [song?.id, activeSetId]);
 
-  const handleStamp = useCallback(() => {
-    if (!syncing || syncIdx < 0 || syncIdx >= editLines.length) return;
-    const t = currentTime;
-    setEditLines(prev => {
-      const next = [...prev];
-      next[syncIdx] = { ...next[syncIdx], time: t };
-      return next;
-    });
-    let nextIdx = -1;
-    for (let i = syncIdx + 1; i < editLines.length; i++) {
-      if (editLines[i].time === null) { nextIdx = i; break; }
+  const scrollToActive = useCallback((idx: number) => {
+    if (idx < 0 || !lineRefs.current[idx]) return;
+    programmaticScrollUntilRef.current = Date.now() + 700;
+    lineRefs.current[idx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
+  useEffect(() => {
+    if (!autoFollow || activeIdx < 0) return;
+    scrollToActive(activeIdx);
+  }, [activeIdx, autoFollow, scrollToActive]);
+
+  const handleUserScrollIntent = () => {
+    if (!parsed?.hasTimes) return;
+    programmaticScrollUntilRef.current = 0;
+    if (autoFollow) setAutoFollow(false);
+  };
+
+  const handleBodyScroll = () => {
+    if (!parsed?.hasTimes) return;
+    if (Date.now() > programmaticScrollUntilRef.current && autoFollow) {
+      setAutoFollow(false);
     }
-    if (nextIdx === -1) { setSyncing(false); setSyncIdx(-1); }
-    else { setSyncIdx(nextIdx); }
-  }, [syncing, syncIdx, editLines, currentTime]);
-
-  const buildLrc = () => editLines.map(l => (
-    l.time !== null && l.time !== undefined ? `[${fmtTs(l.time)}]${l.text}` : l.text
-  )).join('\n');
-
-  const handleSave = async () => {
-    if (!activeSetId || !song) return;
-    if (!online) { alert('Connect to the server to save lyrics.'); return; }
-    setSaving(true);
-    try {
-      const lrc = buildLrc();
-      await updateLyricSet(song.id, activeSetId, { lyrics: lrc });
-      await saveSetColors(song.id, activeSetId, colorMap);
-      cacheLyricText(song.id, activeSetId, lrc).catch(() => {});
-      lyricsMemCache.delete(song.id);
-      setMode('view');
-      fetchSets();
-    } catch { }
-    finally { setSaving(false); }
   };
 
-  const handleCreateSet = async () => {
-    if (!song) return;
-    if (!online) { alert('Connect to the server to add lyrics.'); return; }
-    const label = newLabel.trim() || 'Lyrics';
-    const primarySet = sets.find((s: any) => s.position === 0);
-    try {
-      const result = await createLyricSet(song.id, label, newLyricsText, primarySet?.id || null);
-      lyricsMemCache.delete(song.id);
-      setShowNewSet(false);
-      setNewLabel('');
-      setNewLyricsText('');
-      await fetchSets();
-      setActiveSetId(result.id);
-    } catch { }
-  };
-
-  const startEdit = () => {
-    if (parsed) {
-      setEditLines(parsed.lines.map(l => ({ ...l })));
-      setTextInput(parsed.lines.map(l => l.text).join('\n'));
-    }
-    setMode('edit');
-  };
-
-  const applyTextEdit = () => {
-    const newTexts = textInput.split('\n').filter(l => l.trim());
-    setEditLines(prev => newTexts.map((text, i) => ({
-      text,
-      time: i < prev.length ? prev[i].time : null,
-    })));
-    setShowTextEdit(false);
+  const returnToCurrentLyric = () => {
+    setAutoFollow(true);
+    if (activeIdx >= 0) scrollToActive(activeIdx);
   };
 
   if (!song) {
@@ -326,73 +267,6 @@ export default function LyricsScreen() {
       <>
         <Header title="Lyrics" right={<button className="icon-btn" onClick={back}><IoClose size={24} /></button>} />
         <div className="muted center" style={{ marginTop: 40 }}>No song playing</div>
-      </>
-    );
-  }
-
-  if (showNewSet) {
-    return (
-      <>
-        <Header title="New Lyric Set"
-          right={<button className="icon-btn" onClick={() => setShowNewSet(false)}><IoClose size={24} /></button>} />
-        <div className="modal-body" style={{ padding: 16 }}>
-          <label className="label">Label</label>
-          <input className="input" value={newLabel} onChange={e => setNewLabel(e.target.value)}
-            placeholder="e.g. Romanized, Translated" />
-          <label className="label" style={{ marginTop: 16 }}>Lyrics (one line per line)</label>
-          <textarea className="textarea" value={newLyricsText} onChange={e => setNewLyricsText(e.target.value)}
-            placeholder="Paste lyrics here..." rows={12} />
-          <div className="edit-actions" style={{ marginTop: 16 }}>
-            <button className="btn-primary" onClick={handleCreateSet} disabled={!newLyricsText.trim()}>Create Set</button>
-          </div>
-        </div>
-      </>
-    );
-  }
-
-  if (mode === 'edit') {
-    return (
-      <>
-        <Header title="Editing Lyrics"
-          right={<button className="icon-btn" onClick={() => setMode('view')}><IoClose size={24} /></button>} />
-        {showTextEdit ? (
-          <div className="modal-body" style={{ padding: 16 }}>
-            <textarea className="textarea" value={textInput} onChange={e => setTextInput(e.target.value)} rows={14} />
-            <div className="edit-actions" style={{ marginTop: 16 }}>
-              <button className="btn-primary" onClick={applyTextEdit}>Apply Text</button>
-              <button className="btn-ghost" onClick={() => setShowTextEdit(false)}>Cancel</button>
-            </div>
-          </div>
-        ) : (
-          <div className="modal-body" style={{ padding: 16 }}>
-            <div className="edit-actions">
-              <button className="btn-ghost" onClick={() => {
-                setTextInput(editLines.map(l => l.text).join('\n'));
-                setShowTextEdit(true);
-              }}>Edit Text</button>
-              {!syncing && editLines.some(l => l.time === null) && (
-                <button className="btn-primary" onClick={() => {
-                  setSyncIdx(editLines.findIndex(l => l.time === null));
-                  setSyncing(true);
-                }}>Sync Timestamps</button>
-              )}
-              {syncing && (
-                <>
-                  <button className="btn-primary" onClick={handleStamp}>Stamp ({syncIdx + 1}/{editLines.length})</button>
-                  <button className="btn-ghost" onClick={() => { setSyncing(false); setSyncIdx(-1); }}>Stop</button>
-                </>
-              )}
-              <button className="btn-primary" onClick={handleSave} disabled={saving}>{saving ? 'Saving...' : 'Save'}</button>
-            </div>
-            {syncing && <div className="sync-hint">Tap "Stamp" when each line starts playing</div>}
-            {editLines.map((line, i) => (
-              <div key={i} className={`edit-line ${i === syncIdx && syncing ? 'active' : ''}`}>
-                <span className="timestamp">{line.time !== null ? fmtTs(line.time) : '--:--.--'}</span>
-                <span className={`edit-line-text ${line.time !== null ? 'set' : ''}`}>{line.text}</span>
-              </div>
-            ))}
-          </div>
-        )}
       </>
     );
   }
@@ -405,13 +279,29 @@ export default function LyricsScreen() {
         left={<button className="icon-btn" onClick={back} aria-label="Close"><IoChevronDown size={24} color="#fff" /></button>}
         title={<span style={{ fontSize: 14, fontWeight: 600 }}>{song.title} — Lyrics</span>}
         right={
-          <div style={{ display: 'flex', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            {!autoFollow && parsed?.hasTimes && activeIdx >= 0 && (
+              <button
+                type="button"
+                onClick={returnToCurrentLyric}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  padding: '5px 10px',
+                  borderRadius: 999,
+                  background: 'var(--accent)',
+                  color: '#000',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Current Lyric
+              </button>
+            )}
             {hasLegend && (
               <button className="icon-btn" onClick={() => setShowLegend(!showLegend)} aria-label="Legend">
                 <IoInformationCircle size={22} />
               </button>
             )}
-            <button className="icon-btn" onClick={startEdit} aria-label="Edit"><IoCreate size={22} /></button>
           </div>
         }
       />
@@ -423,7 +313,6 @@ export default function LyricsScreen() {
               {s.label}
             </button>
           ))}
-          <button className="set-tab add" onClick={() => setShowNewSet(true)}>+ New</button>
         </div>
       )}
 
@@ -439,7 +328,12 @@ export default function LyricsScreen() {
         </div>
       )}
 
-      <div className="modal-body">
+      <div
+        className="modal-body"
+        onWheel={handleUserScrollIntent}
+        onTouchMove={handleUserScrollIntent}
+        onScroll={handleBodyScroll}
+      >
         <div className="lyrics-content">
           {parsed && parsed.hasTimes ? (
             parsed.lines.map((line, i) => {
@@ -458,12 +352,7 @@ export default function LyricsScreen() {
           ) : parsed && !parsed.hasTimes ? (
             <div className="plain-lyrics">{rawLyrics}</div>
           ) : error ? (
-            <div style={{ marginTop: 40 }}>
-              <div className="muted">{error}</div>
-              {online && sets.length === 0 && (
-                <button className="btn-ghost" style={{ marginTop: 12 }} onClick={() => setShowNewSet(true)}>Add Lyrics</button>
-              )}
-            </div>
+            <div className="muted" style={{ marginTop: 40 }}>{error}</div>
           ) : (
             <div className="muted">Loading...</div>
           )}

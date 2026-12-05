@@ -742,8 +742,8 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 .legend-entry { display: flex; align-items: center; gap: var(--sp-sm); margin-bottom: var(--sp-xs); font-size: var(--fs-sm); }
 .legend-swatch { width: 14px; height: 14px; border-radius: 3px; }
 .lyrics-content { padding: var(--sp-xl) var(--sp-xl) 80px; text-align: center; }
-.lyric-line { padding: var(--sp-xs) 0; line-height: 32px; font-size: 16px; cursor: pointer; transition: font-size 0.15s; }
-.lyric-line.active { font-size: 20px; font-weight: 700; }
+.lyric-line { padding: var(--sp-xs) 0; line-height: 1.5; font-size: 20px; font-weight: 700; cursor: pointer; transform: scale(0.84); transform-origin: center; transition: transform 0.2s ease, color 0.2s ease; will-change: transform; }
+.lyric-line.active { transform: scale(1); }
 .plain-lyrics { font-size: var(--fs-lg); line-height: 32px; white-space: pre-wrap; }
 .edit-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-md); margin-bottom: var(--sp-lg); }
 .sync-hint { color: var(--text-muted); font-size: var(--fs-sm); margin-bottom: var(--sp-md); }

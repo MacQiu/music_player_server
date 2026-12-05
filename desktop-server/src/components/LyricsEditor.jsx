@@ -1,8 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   getLyricSets, getLyricSetText, createLyricSet,
-  updateLyricSet, deleteLyricSet, getLegend, saveLegend,
-  getSetColors, saveSetColors,
+  updateLyricSet, deleteLyricSet, reorderLyricSets, importLrclibLyrics,
+  getLegend, saveLegend, getSetColors, saveSetColors,
 } from '../api/client';
 import { SINGER_COLORS, COLOR_NAMES } from '../constants/colors';
 
@@ -96,10 +96,23 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
   const [showNewSet, setShowNewSet] = useState(false);
   const [newLabel, setNewLabel] = useState('');
   const [newAutoSync, setNewAutoSync] = useState(true);
+  const [newAutoSyncSourceId, setNewAutoSyncSourceId] = useState('');
   const [newLyricsText, setNewLyricsText] = useState('');
+  const [showLrclibImport, setShowLrclibImport] = useState(false);
+  const [lrclibUrl, setLrclibUrl] = useState('');
+  const [lrclibLoading, setLrclibLoading] = useState(false);
+  const [lrclibStatus, setLrclibStatus] = useState(null);
+  const [dragSetIdx, setDragSetIdx] = useState(null);
 
   const [colorLineIdx, setColorLineIdx] = useState(-1);
+  const [colorDraft, setColorDraft] = useState(undefined);
+  const [colorSaving, setColorSaving] = useState(false);
   const [selectedColor, setSelectedColor] = useState(null);
+
+  const [showSyncFromSet, setShowSyncFromSet] = useState(false);
+  const [syncFromSetId, setSyncFromSetId] = useState('');
+  const [syncFromBusy, setSyncFromBusy] = useState(false);
+  const [syncFromMsg, setSyncFromMsg] = useState(null);
 
   const [showLegendEditor, setShowLegendEditor] = useState(false);
   const [legend, setLegend] = useState({});
@@ -224,16 +237,61 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
 
   const handleCreateSet = async () => {
     const label = newLabel.trim() || 'Lyrics';
-    const primarySet = sets.find(s => s.position === 0);
-    const autoSyncFrom = newAutoSync && primarySet ? primarySet.id : null;
+    const hasTimestamps = /^\[\d{2}:\d{2}\.\d{2,3}\]/m.test(newLyricsText);
+    const sourceId = newAutoSyncSourceId || activeSetId || sets[0]?.id || null;
+    const autoSyncFrom = newAutoSync && !hasTimestamps && sourceId ? sourceId : null;
     try {
       const result = await createLyricSet(song.id, label, newLyricsText, autoSyncFrom);
       setShowNewSet(false);
       setNewLabel('');
       setNewLyricsText('');
+      setShowLrclibImport(false);
+      setLrclibUrl('');
+      setLrclibStatus(null);
       refreshSets();
       setActiveSetId(result.id);
     } catch { /* ignore */ }
+  };
+
+  const handleImportLrclib = async () => {
+    const cleaned = lrclibUrl.trim();
+    if (!cleaned) {
+      setLrclibStatus({ ok: false, msg: 'Paste an LRCLIB link first' });
+      return;
+    }
+    setLrclibLoading(true);
+    setLrclibStatus({ ok: true, msg: 'Fetching lyrics from LRCLIB...' });
+    try {
+      const data = await importLrclibLyrics(cleaned);
+      setNewLyricsText(data.lyrics || '');
+      if (data.has_synced) {
+        setNewAutoSync(false);
+      }
+      setLrclibStatus({
+        ok: true,
+        msg: data.has_synced
+          ? `Imported synced lyrics (${data.track_name || 'LRCLIB'})`
+          : `Imported plain lyrics (${data.track_name || 'LRCLIB'})`,
+      });
+    } catch (err) {
+      setLrclibStatus({ ok: false, msg: err.message || 'Could not import lyrics' });
+    } finally {
+      setLrclibLoading(false);
+    }
+  };
+
+  const handleReorderSets = async (fromIdx, toIdx) => {
+    if (fromIdx === toIdx || fromIdx < 0 || toIdx < 0 || fromIdx >= sets.length || toIdx >= sets.length) return;
+    const next = [...sets];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    const reindexed = next.map((s, idx) => ({ ...s, position: idx }));
+    setSets(reindexed);
+    try {
+      await reorderLyricSets(song.id, reindexed.map(s => s.id));
+    } catch {
+      refreshSets();
+    }
   };
 
   const handleDeleteSet = async (setId) => {
@@ -245,30 +303,82 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
     } catch { /* ignore */ }
   };
 
-  // Color assignment (modifies colorMap, NOT the lyrics text)
-  const setWholeLineColor = (lineIdx, color) => {
-    setColorMap(prev => {
-      const next = { ...prev };
-      if (color) {
-        next[String(lineIdx)] = color;
-      } else {
-        delete next[String(lineIdx)];
+  const handleApplyTimestampsFromSet = async () => {
+    const otherSets = sets.filter(s => s.id !== activeSetId);
+    const srcId = syncFromSetId || otherSets[0]?.id;
+    if (!srcId || lines.length === 0) return;
+    setSyncFromBusy(true);
+    setSyncFromMsg(null);
+    try {
+      const data = await getLyricSetText(song.id, srcId);
+      const srcParsed = parseLrc(data.lyrics || '');
+      const stampedCount = srcParsed.filter(l => l.time !== null).length;
+      if (stampedCount === 0) {
+        setSyncFromMsg({ ok: false, msg: 'Selected set has no timestamps to copy.' });
+        return;
       }
-      return next;
-    });
+      setLines(prev => prev.map((line, i) => ({
+        ...line,
+        time: i < srcParsed.length && srcParsed[i].time !== null ? srcParsed[i].time : line.time,
+      })));
+      const srcLabel = sets.find(s => s.id === srcId)?.label || 'selected set';
+      setSyncFromMsg({ ok: true, msg: `Applied timestamps from "${srcLabel}" — click Save to keep.` });
+    } catch (err) {
+      setSyncFromMsg({ ok: false, msg: err.message || 'Could not load source set' });
+    } finally {
+      setSyncFromBusy(false);
+    }
+  };
+
+  // Color assignment (edits local colorDraft until Save/Cancel)
+  const openColorPicker = (lineIdx) => {
+    if (colorLineIdx === lineIdx) {
+      setColorLineIdx(-1);
+      setColorDraft(undefined);
+      return;
+    }
+    const existing = colorMap[String(lineIdx)];
+    const cloned = Array.isArray(existing) ? existing.map(seg => ({ ...seg })) : existing;
+    setColorDraft(cloned);
+    setColorLineIdx(lineIdx);
+  };
+
+  const cancelColorPicker = () => {
     setColorLineIdx(-1);
+    setColorDraft(undefined);
+  };
+
+  const saveColorPicker = async (lineIdx) => {
+    const next = { ...colorMap };
+    if (colorDraft === undefined || colorDraft === null || (Array.isArray(colorDraft) && colorDraft.length === 0)) {
+      delete next[String(lineIdx)];
+    } else {
+      next[String(lineIdx)] = colorDraft;
+    }
+    setColorMap(next);
+    if (activeSetId) {
+      setColorSaving(true);
+      try {
+        await saveSetColors(song.id, activeSetId, next);
+      } catch { /* ignore */ }
+      finally { setColorSaving(false); }
+    }
+    setColorLineIdx(-1);
+    setColorDraft(undefined);
+  };
+
+  const setWholeLineColor = (color) => {
+    setColorDraft(color || undefined);
   };
 
   const setPartialColor = (lineIdx, start, end, color) => {
     const text = lines[lineIdx]?.text || '';
-    setColorMap(prev => {
-      const next = { ...prev };
-      const existing = prev[String(lineIdx)];
+    setColorDraft(prev => {
       let segments = [];
-      if (typeof existing === 'string') {
-        segments = [{ s: 0, e: text.length, c: existing }];
-      } else if (Array.isArray(existing)) {
-        segments = [...existing];
+      if (typeof prev === 'string') {
+        segments = [{ s: 0, e: text.length, c: prev }];
+      } else if (Array.isArray(prev)) {
+        segments = [...prev];
       }
       const newSegments = [];
       for (const seg of segments) {
@@ -283,25 +393,16 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
         newSegments.push({ s: start, e: end, c: color });
       }
       newSegments.sort((a, b) => a.s - b.s);
-      if (newSegments.length === 0) {
-        delete next[String(lineIdx)];
-      } else if (newSegments.length === 1 && newSegments[0].s === 0 && newSegments[0].e >= text.length) {
-        next[String(lineIdx)] = newSegments[0].c;
-      } else {
-        next[String(lineIdx)] = newSegments;
+      if (newSegments.length === 0) return undefined;
+      if (newSegments.length === 1 && newSegments[0].s === 0 && newSegments[0].e >= text.length) {
+        return newSegments[0].c;
       }
-      return next;
+      return newSegments;
     });
-    setColorLineIdx(-1);
   };
 
-  const clearLineColors = (lineIdx) => {
-    setColorMap(prev => {
-      const next = { ...prev };
-      delete next[String(lineIdx)];
-      return next;
-    });
-    setColorLineIdx(-1);
+  const clearLineColors = () => {
+    setColorDraft(undefined);
   };
 
   // Legend editor
@@ -344,7 +445,7 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
   const availableColors = COLOR_NAMES.filter(c => !usedLegendColors.has(c));
 
   const getLineColorPreview = (lineIdx) => {
-    const entry = colorMap[String(lineIdx)];
+    const entry = colorLineIdx === lineIdx ? colorDraft : colorMap[String(lineIdx)];
     if (!entry) return null;
     if (typeof entry === 'string') return SINGER_COLORS[entry] || null;
     if (Array.isArray(entry) && entry.length > 0) return SINGER_COLORS[entry[0].c] || null;
@@ -352,7 +453,7 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
   };
 
   if (showNewSet) {
-    const primarySet = sets.find(s => s.position === 0);
+    const effectiveSyncSource = newAutoSyncSourceId || activeSetId || sets[0]?.id || '';
     return (
       <div className="lyrics-overlay">
         <div className="lyrics-overlay__header">
@@ -361,24 +462,70 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
         </div>
         <div className="lyrics-overlay__body lyrics-editor" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
           <label style={{ marginBottom: '.3rem' }}>Label</label>
-          <input value={newLabel} onChange={e => setNewLabel(e.target.value)} placeholder="e.g. Romanized, Translated" style={{ marginBottom: '.6rem', padding: '.4rem .6rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }} />
-          {primarySet && (
-            <label style={{ marginBottom: '.6rem', display: 'flex', alignItems: 'center', gap: '.4rem' }}>
+          <input value={newLabel} onChange={e => setNewLabel(e.target.value)} placeholder="e.g. Original, Romanized, Translated" style={{ marginBottom: '.6rem', padding: '.4rem .6rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }} />
+          {sets.length > 0 && (
+            <label style={{ marginBottom: '.6rem', display: 'flex', alignItems: 'center', gap: '.45rem', flexWrap: 'wrap' }}>
               <input type="checkbox" checked={newAutoSync} onChange={e => setNewAutoSync(e.target.checked)} />
-              Auto-sync timestamps from "{primarySet.label}"
+              <span>Auto-sync timestamps from</span>
+              <select
+                value={effectiveSyncSource}
+                onChange={e => setNewAutoSyncSourceId(e.target.value)}
+                disabled={!newAutoSync}
+                style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '4px', padding: '.25rem .45rem' }}
+              >
+                {sets.map(s => (
+                  <option key={s.id} value={s.id}>{s.label}</option>
+                ))}
+              </select>
             </label>
           )}
-          <label style={{ marginBottom: '.3rem' }}>Lyrics (plain text, one line per line)</label>
+          {showLrclibImport && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '.35rem', marginBottom: '.65rem' }}>
+              <div style={{ display: 'flex', gap: '.4rem' }}>
+                <input
+                  type="url"
+                  value={lrclibUrl}
+                  onChange={e => setLrclibUrl(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleImportLrclib(); } }}
+                  placeholder="https://lrclib.net/tracks/23186228"
+                  disabled={lrclibLoading}
+                  autoFocus
+                  style={{ flex: 1, padding: '.4rem .6rem', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '4px', color: 'var(--text)' }}
+                />
+                <button
+                  type="button"
+                  className="btn btn--sm btn--primary"
+                  onClick={handleImportLrclib}
+                  disabled={lrclibLoading || !lrclibUrl.trim()}
+                >
+                  {lrclibLoading ? 'Fetching...' : 'Fetch'}
+                </button>
+              </div>
+              {lrclibStatus && (
+                <p className={lrclibStatus.ok ? 'msg msg--ok' : 'msg msg--err'} style={{ margin: 0 }}>
+                  {lrclibStatus.msg}
+                </p>
+              )}
+            </div>
+          )}
+          <label style={{ marginBottom: '.3rem' }}>Lyrics (plain text or synced .lrc, one line per line)</label>
           <textarea
             className="lyrics-editor__textarea"
             value={newLyricsText}
             onChange={e => setNewLyricsText(e.target.value)}
-            placeholder="Paste lyrics here..."
+            placeholder="Paste lyrics here or click Import Lyrics..."
             rows={12}
           />
           <div className="lyrics-editor__actions" style={{ marginTop: '.8rem' }}>
             <button className="btn btn--primary" onClick={handleCreateSet} disabled={!newLyricsText.trim()}>Create Set</button>
-            <button className="btn btn--ghost" onClick={() => setShowNewSet(false)}>Cancel</button>
+            <button
+              type="button"
+              className="btn btn--ghost"
+              onClick={() => { setShowLrclibImport(v => !v); setLrclibStatus(null); }}
+            >
+              Import Lyrics
+            </button>
+            <button className="btn btn--ghost" onClick={() => setShowNewSet(false)}>Close</button>
           </div>
         </div>
       </div>
@@ -428,17 +575,51 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
       </div>
 
       <div className="lyrics-editor__set-bar">
-        {sets.map(s => (
+        {sets.map((s, idx) => (
           <button key={s.id}
+            draggable={sets.length > 1}
+            onDragStart={() => setDragSetIdx(idx)}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              if (dragSetIdx !== null) handleReorderSets(dragSetIdx, idx);
+              setDragSetIdx(null);
+            }}
+            onDragEnd={() => setDragSetIdx(null)}
             className={`lyrics-set-tab ${s.id === activeSetId ? 'lyrics-set-tab--active' : ''}`}
-            onClick={() => setActiveSetId(s.id)}>
+            style={{ opacity: dragSetIdx === idx ? 0.5 : 1 }}
+            title={sets.length > 1 ? 'Drag to reorder tabs' : undefined}
+            onClick={() => { setActiveSetId(s.id); setShowSyncFromSet(false); setSyncFromMsg(null); }}>
             {s.label}
           </button>
         ))}
-        <button className="lyrics-set-tab lyrics-set-tab--add" onClick={() => setShowNewSet(true)}>+ New Set</button>
-        {activeSetId && sets.length > 1 && (
-          <button className="lyrics-set-tab lyrics-set-tab--del" onClick={() => handleDeleteSet(activeSetId)} title="Delete this set">&times;</button>
-        )}
+        <button className="lyrics-set-tab lyrics-set-tab--add" onClick={() => { setNewAutoSyncSourceId(activeSetId || sets[0]?.id || ''); setShowNewSet(true); }}>+ New Set</button>
+        {activeSetId && sets.length > 1 && (() => {
+          const activeIdx = sets.findIndex(s => s.id === activeSetId);
+          return (
+            <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '.3rem' }}>
+              <button
+                className="lyrics-set-tab"
+                disabled={activeIdx <= 0}
+                onClick={() => handleReorderSets(activeIdx, activeIdx - 1)}
+                title="Move active set left"
+                style={{ opacity: activeIdx <= 0 ? 0.35 : 1 }}
+              >
+                ←
+              </button>
+              <button
+                className="lyrics-set-tab"
+                disabled={activeIdx < 0 || activeIdx >= sets.length - 1}
+                onClick={() => handleReorderSets(activeIdx, activeIdx + 1)}
+                title="Move active set right"
+                style={{ opacity: activeIdx < 0 || activeIdx >= sets.length - 1 ? 0.35 : 1 }}
+              >
+                →
+              </button>
+              <button className="lyrics-set-tab lyrics-set-tab--del" onClick={() => handleDeleteSet(activeSetId)} title="Delete this set">&times;</button>
+            </div>
+          );
+        })()}
       </div>
 
       <div className="lyrics-overlay__body lyrics-editor">
@@ -474,11 +655,54 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
                   <button className="btn btn--sm btn--ghost" onClick={stopSync}>Stop Sync</button>
                 </>
               )}
+              {!syncing && sets.length > 1 && lines.length > 0 && (
+                <button
+                  className="btn btn--sm btn--ghost"
+                  onClick={() => {
+                    const other = sets.filter(s => s.id !== activeSetId);
+                    if (!syncFromSetId || syncFromSetId === activeSetId) {
+                      setSyncFromSetId(other[0]?.id || '');
+                    }
+                    setSyncFromMsg(null);
+                    setShowSyncFromSet(v => !v);
+                  }}
+                >
+                  Sync from Set
+                </button>
+              )}
               <button className="btn btn--sm btn--ghost" onClick={() => setShowLegendEditor(true)}>Legend</button>
               <button className="btn btn--sm btn--primary" onClick={handleSave} disabled={saving || lines.length === 0}>
                 {saving ? 'Saving...' : 'Save'}
               </button>
             </div>
+            {showSyncFromSet && sets.length > 1 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '.35rem', marginBottom: '.6rem', padding: '.5rem .65rem', background: 'var(--surface2)', borderRadius: '6px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '.45rem', flexWrap: 'wrap' }}>
+                  <span className="muted" style={{ fontSize: '.82rem' }}>Copy timestamps from:</span>
+                  <select
+                    value={syncFromSetId || sets.find(s => s.id !== activeSetId)?.id || ''}
+                    onChange={e => setSyncFromSetId(e.target.value)}
+                    disabled={syncFromBusy}
+                    style={{ background: 'var(--surface3)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: '4px', padding: '.25rem .45rem', fontSize: '.82rem' }}
+                  >
+                    {sets.filter(s => s.id !== activeSetId).map(s => (
+                      <option key={s.id} value={s.id}>{s.label}</option>
+                    ))}
+                  </select>
+                  <button className="btn btn--sm btn--primary" onClick={handleApplyTimestampsFromSet} disabled={syncFromBusy}>
+                    {syncFromBusy ? 'Applying...' : 'Apply'}
+                  </button>
+                  <button className="btn btn--sm btn--ghost" onClick={() => { setShowSyncFromSet(false); setSyncFromMsg(null); }} disabled={syncFromBusy}>
+                    Cancel
+                  </button>
+                </div>
+                {syncFromMsg && (
+                  <p className={syncFromMsg.ok ? 'msg msg--ok' : 'msg msg--err'} style={{ margin: 0 }}>
+                    {syncFromMsg.msg}
+                  </p>
+                )}
+              </div>
+            )}
             {syncing && (
               <div className="lyrics-editor__sync-hint">
                 <span>Press <kbd>Space</kbd> or tap <b>Stamp</b> when each line starts</span>
@@ -515,10 +739,10 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
                     </span>
                     <span className="lyrics-editor__line-text"
                       style={getLineColorPreview(i) ? { borderLeft: `3px solid ${getLineColorPreview(i)}`, paddingLeft: '.4rem' } : {}}
-                      onClick={() => setColorLineIdx(colorLineIdx === i ? -1 : i)}>
+                      onClick={() => openColorPicker(i)}>
                       {line.text}
                     </span>
-                    <button className="lyrics-editor__color-btn" onClick={() => setColorLineIdx(colorLineIdx === i ? -1 : i)} title="Color this line">
+                    <button className="lyrics-editor__color-btn" onClick={() => openColorPicker(i)} title="Color this line">
                       <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-1 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z"/></svg>
                     </button>
                     {colorLineIdx === i && (
@@ -535,11 +759,17 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
                           ))}
                         </div>
                         <div className="lyrics-editor__color-line-actions">
-                          <button className="btn btn--sm btn--primary" onClick={() => setWholeLineColor(i, selectedColor)}>
+                          <button className="btn btn--sm btn--primary" onClick={() => setWholeLineColor(selectedColor)}>
                             {selectedColor ? 'Color Whole Line' : 'Remove Line Color'}
                           </button>
-                          <button className="btn btn--sm btn--ghost" onClick={() => clearLineColors(i)}>
+                          <button className="btn btn--sm btn--ghost" onClick={clearLineColors}>
                             Clear Colors
+                          </button>
+                          <button className="btn btn--sm btn--primary" onClick={() => saveColorPicker(i)} disabled={colorSaving}>
+                            {colorSaving ? 'Saving...' : 'Save'}
+                          </button>
+                          <button className="btn btn--sm btn--ghost" onClick={cancelColorPicker} disabled={colorSaving}>
+                            Cancel
                           </button>
                         </div>
                         <PartialColorPicker
