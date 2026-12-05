@@ -10,6 +10,7 @@ import {
   cacheLyricText, getCachedLyricText,
   cacheColors, getCachedColors,
   cacheLegend as cacheLegendLocal, getCachedLegend,
+  subscribeLyricsUpdates,
 } from '../storage/lyricsCache';
 import { SINGER_COLORS } from '../constants/colors';
 
@@ -89,8 +90,17 @@ export default function LyricsScreen() {
   const [showLegend, setShowLegend] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [autoFollow, setAutoFollow] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
   const lineRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const programmaticScrollUntilRef = useRef(0);
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+  const prevActiveIdxRef = useRef(-1);
+  const programmaticScrollRef = useRef(false);
+  const settleTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => subscribeLyricsUpdates(() => {
+    lyricsMemCache.clear();
+    setRefreshTick(t => t + 1);
+  }), []);
 
   const song = currentSong;
 
@@ -103,7 +113,7 @@ export default function LyricsScreen() {
       setSets(memCached.sets);
       setLegendState(memCached.legend);
       setActiveSetId(prev => (prev && memCached.sets.find((x: any) => x.id === prev)) ? prev : memCached.sets[0].id);
-      return;
+      if (!online) return;
     }
 
     if (!online) {
@@ -157,23 +167,21 @@ export default function LyricsScreen() {
     }
   }, [song?.id, online]);
 
-  useEffect(() => { fetchSets(); }, [fetchSets]);
+  useEffect(() => { fetchSets(); }, [fetchSets, refreshTick]);
 
   useEffect(() => {
     if (!activeSetId || !song) return;
 
     const memCached = lyricsMemCache.get(song.id);
-    if (memCached) {
-      const cachedText = memCached.texts.get(activeSetId);
-      if (cachedText !== undefined) {
-        setRawLyrics(cachedText);
-        setColorMap(memCached.colors.get(activeSetId) || {});
-        return;
-      }
+    const hasMem = memCached && memCached.texts.get(activeSetId) !== undefined;
+    if (hasMem) {
+      setRawLyrics(memCached!.texts.get(activeSetId) ?? null);
+      setColorMap(memCached!.colors.get(activeSetId) || {});
+      if (!online) return;
+    } else {
+      setRawLyrics(null);
+      setColorMap({});
     }
-
-    setRawLyrics(null);
-    setColorMap({});
     setError(null);
     const cache = getOrCreateSongCache(song.id);
 
@@ -215,7 +223,7 @@ export default function LyricsScreen() {
         cache.colors.set(activeSetId, c);
       }
     })();
-  }, [activeSetId, song?.id, online]);
+  }, [activeSetId, song?.id, online, refreshTick]);
 
   const parsed = useMemo(() => rawLyrics ? parseLrc(rawLyrics) : null, [rawLyrics]);
 
@@ -231,35 +239,72 @@ export default function LyricsScreen() {
 
   useEffect(() => {
     setAutoFollow(true);
+    prevActiveIdxRef.current = -1;
   }, [song?.id, activeSetId]);
+
+  useEffect(() => () => {
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+  }, []);
+
+  const beginProgrammaticScroll = useCallback(() => {
+    programmaticScrollRef.current = true;
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      programmaticScrollRef.current = false;
+      settleTimerRef.current = null;
+    }, 350);
+  }, []);
 
   const scrollToActive = useCallback((idx: number) => {
     if (idx < 0 || !lineRefs.current[idx]) return;
-    programmaticScrollUntilRef.current = Date.now() + 700;
+    beginProgrammaticScroll();
     lineRefs.current[idx]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, []);
+  }, [beginProgrammaticScroll]);
+
+  const scrollToTop = useCallback(() => {
+    if (!bodyRef.current) return;
+    beginProgrammaticScroll();
+    bodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [beginProgrammaticScroll]);
 
   useEffect(() => {
-    if (!autoFollow || activeIdx < 0) return;
-    scrollToActive(activeIdx);
-  }, [activeIdx, autoFollow, scrollToActive]);
+    const prev = prevActiveIdxRef.current;
+    prevActiveIdxRef.current = activeIdx;
+    if (!autoFollow) return;
+    if (activeIdx === -1 && prev >= 0) {
+      scrollToTop();
+    } else if (activeIdx >= 0) {
+      scrollToActive(activeIdx);
+    }
+  }, [activeIdx, autoFollow, scrollToActive, scrollToTop]);
 
   const handleUserScrollIntent = () => {
     if (!parsed?.hasTimes) return;
-    programmaticScrollUntilRef.current = 0;
+    programmaticScrollRef.current = false;
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     if (autoFollow) setAutoFollow(false);
   };
 
   const handleBodyScroll = () => {
     if (!parsed?.hasTimes) return;
-    if (Date.now() > programmaticScrollUntilRef.current && autoFollow) {
-      setAutoFollow(false);
+    if (programmaticScrollRef.current) {
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        programmaticScrollRef.current = false;
+        settleTimerRef.current = null;
+      }, 200);
+      return;
     }
+    if (autoFollow) setAutoFollow(false);
   };
 
   const returnToCurrentLyric = () => {
     setAutoFollow(true);
     if (activeIdx >= 0) scrollToActive(activeIdx);
+    else scrollToTop();
   };
 
   if (!song) {
@@ -280,7 +325,7 @@ export default function LyricsScreen() {
         title={<span style={{ fontSize: 14, fontWeight: 600 }}>{song.title} — Lyrics</span>}
         right={
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            {!autoFollow && parsed?.hasTimes && activeIdx >= 0 && (
+            {!autoFollow && parsed?.hasTimes && (
               <button
                 type="button"
                 onClick={returnToCurrentLyric}
@@ -329,6 +374,7 @@ export default function LyricsScreen() {
       )}
 
       <div
+        ref={bodyRef}
         className="modal-body"
         onWheel={handleUserScrollIntent}
         onTouchMove={handleUserScrollIntent}

@@ -44,6 +44,22 @@ function parseTsInput(str) {
   return mins * 60 + secs + ms / 1000;
 }
 
+function buildDraftSegments(text, colorEntry) {
+  if (!colorEntry) return [{ text, color: null }];
+  if (typeof colorEntry === 'string') return [{ text, color: colorEntry }];
+  if (!Array.isArray(colorEntry) || colorEntry.length === 0) return [{ text, color: null }];
+  const segments = [];
+  let lastEnd = 0;
+  const sorted = [...colorEntry].sort((a, b) => a.s - b.s);
+  for (const { s, e, c } of sorted) {
+    if (s > lastEnd) segments.push({ text: text.slice(lastEnd, s), color: null });
+    segments.push({ text: text.slice(s, Math.min(e, text.length)), color: c });
+    lastEnd = Math.min(e, text.length);
+  }
+  if (lastEnd < text.length) segments.push({ text: text.slice(lastEnd), color: null });
+  return segments;
+}
+
 function LegendNameRow({ color, name, index, count, onRename, onMove, onDelete }) {
   const [draft, setDraft] = useState(name);
 
@@ -88,6 +104,8 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
   const [syncing, setSyncing] = useState(false);
   const [syncIdx, setSyncIdx] = useState(-1);
   const [saving, setSaving] = useState(false);
+  const [savedNotice, setSavedNotice] = useState(false);
+  const savedTimerRef = useRef(null);
   const [editingTs, setEditingTs] = useState(-1);
   const [editTsValue, setEditTsValue] = useState('');
   const lineRefs = useRef([]);
@@ -106,6 +124,7 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
 
   const [colorLineIdx, setColorLineIdx] = useState(-1);
   const [colorDraft, setColorDraft] = useState(undefined);
+  const [colorFeedback, setColorFeedback] = useState(null);
   const [colorSaving, setColorSaving] = useState(false);
   const [selectedColor, setSelectedColor] = useState(null);
 
@@ -223,14 +242,21 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
     }).join('\n');
   };
 
+  useEffect(() => () => {
+    if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+  }, []);
+
   const handleSave = async () => {
     if (!activeSetId) return;
     setSaving(true);
+    setSavedNotice(false);
     try {
       await updateLyricSet(song.id, activeSetId, { lyrics: buildLrc(), label: activeLabel });
       await saveSetColors(song.id, activeSetId, colorMap);
-      onSaved?.();
-      onClose();
+      setSyncFromMsg(null);
+      setSavedNotice(true);
+      if (savedTimerRef.current) clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = setTimeout(() => setSavedNotice(false), 2500);
     } catch { /* ignore */ }
     finally { setSaving(false); }
   };
@@ -335,17 +361,20 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
     if (colorLineIdx === lineIdx) {
       setColorLineIdx(-1);
       setColorDraft(undefined);
+      setColorFeedback(null);
       return;
     }
     const existing = colorMap[String(lineIdx)];
     const cloned = Array.isArray(existing) ? existing.map(seg => ({ ...seg })) : existing;
     setColorDraft(cloned);
+    setColorFeedback(null);
     setColorLineIdx(lineIdx);
   };
 
   const cancelColorPicker = () => {
     setColorLineIdx(-1);
     setColorDraft(undefined);
+    setColorFeedback(null);
   };
 
   const saveColorPicker = async (lineIdx) => {
@@ -365,14 +394,17 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
     }
     setColorLineIdx(-1);
     setColorDraft(undefined);
+    setColorFeedback(null);
   };
 
   const setWholeLineColor = (color) => {
     setColorDraft(color || undefined);
+    setColorFeedback(color ? `Whole line → ${color}${legend[color] ? ` (${legend[color]})` : ''} (unsaved)` : 'Removed line color (unsaved)');
   };
 
   const setPartialColor = (lineIdx, start, end, color) => {
     const text = lines[lineIdx]?.text || '';
+    const snippet = text.slice(start, end);
     setColorDraft(prev => {
       let segments = [];
       if (typeof prev === 'string') {
@@ -399,10 +431,16 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
       }
       return newSegments;
     });
+    setColorFeedback(
+      color
+        ? `Applied ${color}${legend[color] ? ` (${legend[color]})` : ''} to "${snippet}" — click Save to keep`
+        : `Cleared color on "${snippet}" — click Save to keep`
+    );
   };
 
   const clearLineColors = () => {
     setColorDraft(undefined);
+    setColorFeedback('Cleared all colors on this line — click Save to keep');
   };
 
   // Legend editor
@@ -674,6 +712,11 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
               <button className="btn btn--sm btn--primary" onClick={handleSave} disabled={saving || lines.length === 0}>
                 {saving ? 'Saving...' : 'Save'}
               </button>
+              {savedNotice && (
+                <span className="msg msg--ok" style={{ marginLeft: 'auto', marginTop: 0, fontSize: '.82rem' }}>
+                  Changes Saved
+                </span>
+              )}
             </div>
             {showSyncFromSet && sets.length > 1 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '.35rem', marginBottom: '.6rem', padding: '.5rem .65rem', background: 'var(--surface2)', borderRadius: '6px' }}>
@@ -772,6 +815,16 @@ export default function LyricsEditor({ song, audioRef, onClose, onSaved }) {
                             Cancel
                           </button>
                         </div>
+                        <div style={{ margin: '.4rem 0 .2rem', padding: '.4rem .6rem', background: 'var(--surface)', borderRadius: '4px', fontSize: '.9rem', fontWeight: 600 }}>
+                          {buildDraftSegments(line.text, colorDraft).map((seg, idx) => (
+                            <span key={idx} style={{ color: seg.color ? (SINGER_COLORS[seg.color] || seg.color) : '#ffffff' }}>
+                              {seg.text}
+                            </span>
+                          ))}
+                        </div>
+                        {colorFeedback && (
+                          <p className="msg msg--ok" style={{ margin: '.2rem 0', fontSize: '.78rem' }}>{colorFeedback}</p>
+                        )}
                         <PartialColorPicker
                           key={`${i}-${colorLineIdx}`}
                           text={line.text}
@@ -829,7 +882,12 @@ function PartialColorPicker({ text, selectedColor, onApply }) {
           <span className="muted" style={{ fontSize: '.75rem' }}>
             "{text.slice(selStart, selEnd)}" → {selectedColor || 'remove color'}
           </span>
-          <button className="btn btn--sm btn--primary" onClick={() => onApply(selStart, selEnd)}>Apply to Selection</button>
+          <button className="btn btn--sm btn--primary" onClick={() => {
+            onApply(selStart, selEnd);
+            setSelStart(null);
+            setSelEnd(null);
+            if (inputRef.current) inputRef.current.setSelectionRange(0, 0);
+          }}>Apply to Selection</button>
         </div>
       )}
     </div>

@@ -64,7 +64,10 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
   const [refreshKey, setRefreshKey] = useState(0);
   const [autoFollow, setAutoFollow] = useState(true);
   const lineRefs = useRef([]);
-  const programmaticScrollUntilRef = useRef(0);
+  const bodyRef = useRef(null);
+  const prevActiveIdxRef = useRef(-1);
+  const programmaticScrollRef = useRef(false);
+  const settleTimerRef = useRef(null);
 
   const fetchSets = useCallback(() => {
     if (!song) return;
@@ -129,37 +132,79 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
 
   useEffect(() => {
     setAutoFollow(true);
+    prevActiveIdxRef.current = -1;
   }, [song?.id, activeSetId]);
+
+  useEffect(() => () => {
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+  }, []);
+
+  const beginProgrammaticScroll = useCallback(() => {
+    programmaticScrollRef.current = true;
+    if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+    settleTimerRef.current = setTimeout(() => {
+      programmaticScrollRef.current = false;
+      settleTimerRef.current = null;
+    }, 350);
+  }, []);
 
   const scrollToActive = useCallback((idx) => {
     if (idx < 0 || !lineRefs.current[idx]) return;
-    programmaticScrollUntilRef.current = Date.now() + 700;
+    beginProgrammaticScroll();
     lineRefs.current[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
-  }, []);
+  }, [beginProgrammaticScroll]);
+
+  const scrollToTop = useCallback(() => {
+    if (!bodyRef.current) return;
+    beginProgrammaticScroll();
+    bodyRef.current.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [beginProgrammaticScroll]);
 
   useEffect(() => {
+    const prev = prevActiveIdxRef.current;
+    prevActiveIdxRef.current = activeIdx;
     if (!autoFollow) return;
-    if (activeIdx >= 0 && activeIdx <= lastTimedIdx) {
+    if (activeIdx === -1 && prev >= 0) {
+      // Song looped or restarted before the first timed lyric
+      scrollToTop();
+    } else if (activeIdx >= 0 && activeIdx <= lastTimedIdx) {
       scrollToActive(activeIdx);
     }
-  }, [activeIdx, lastTimedIdx, autoFollow, scrollToActive]);
+  }, [activeIdx, lastTimedIdx, autoFollow, scrollToActive, scrollToTop]);
 
   const handleUserScrollIntent = () => {
     if (!parsed?.hasTimes) return;
-    programmaticScrollUntilRef.current = 0;
+    programmaticScrollRef.current = false;
+    if (settleTimerRef.current) {
+      clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = null;
+    }
     if (autoFollow) setAutoFollow(false);
   };
 
   const handleBodyScroll = () => {
     if (!parsed?.hasTimes) return;
-    if (Date.now() > programmaticScrollUntilRef.current && autoFollow) {
-      setAutoFollow(false);
+    if (programmaticScrollRef.current) {
+      // Keep extending the guard while the smooth scroll animation is still running
+      if (settleTimerRef.current) clearTimeout(settleTimerRef.current);
+      settleTimerRef.current = setTimeout(() => {
+        programmaticScrollRef.current = false;
+        settleTimerRef.current = null;
+      }, 200);
+      return;
     }
+    if (autoFollow) setAutoFollow(false);
   };
 
   const returnToCurrentLyric = () => {
     setAutoFollow(true);
     if (activeIdx >= 0) scrollToActive(activeIdx);
+    else scrollToTop();
+  };
+
+  const handleLineClick = (line) => {
+    if (line.time === null || !audioRef?.current) return;
+    audioRef.current.currentTime = line.time;
   };
 
   const hasLegend = Object.keys(legend).length > 0;
@@ -184,6 +229,8 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
         key={i}
         ref={el => lineRefs.current[i] = el}
         className={`lyrics-synced__line ${state === 'active' ? 'lyrics-synced__line--active' : ''} ${state === 'past' ? 'lyrics-synced__line--past' : ''}`}
+        style={line.time !== null ? { cursor: 'pointer' } : undefined}
+        onClick={() => handleLineClick(line)}
       >
         {segments.map((seg, j) => (
           <span key={j} style={{ color: getSegmentColor(seg.color, state) }}>
@@ -199,7 +246,7 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
       <div className="lyrics-overlay__header">
         <h3>{song.title} — Lyrics</h3>
         <div style={{ display: 'flex', gap: '.5rem', alignItems: 'center' }}>
-          {!autoFollow && parsed?.hasTimes && activeIdx >= 0 && (
+          {!autoFollow && parsed?.hasTimes && (
             <button className="btn btn--sm btn--primary" onClick={returnToCurrentLyric}>
               Current Lyric
             </button>
@@ -236,6 +283,7 @@ export default function LyricsOverlay({ song, onClose, currentTime, audioRef, re
 
       <div className="lyrics-overlay__body-wrap">
         <div
+          ref={bodyRef}
           className="lyrics-overlay__body"
           onWheel={handleUserScrollIntent}
           onTouchMove={handleUserScrollIntent}

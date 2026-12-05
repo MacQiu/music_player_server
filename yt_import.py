@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import glob
 import os
 import shutil
+import sys
 import tempfile
 import urllib.parse
 import urllib.request
@@ -37,9 +39,39 @@ def validate_url(url: str) -> str:
     return cleaned
 
 
+def _has_binaries_in(folder: str) -> bool:
+    ext = ".exe" if os.name == "nt" else ""
+    return (
+        os.path.isfile(os.path.join(folder, f"ffmpeg{ext}"))
+        and os.path.isfile(os.path.join(folder, f"ffprobe{ext}"))
+    )
+
+
 def _ffmpeg_location() -> str | None:
     loc = (os.environ.get("SPECTRUM_FFMPEG_LOCATION") or "").strip()
-    return loc or None
+    if loc:
+        return loc
+    if getattr(sys, "frozen", False):
+        exe_dir = os.path.dirname(sys.executable)
+        for bundled in (os.path.join(exe_dir, "ffmpeg"), exe_dir):
+            if _has_binaries_in(bundled):
+                return bundled
+    if shutil.which("ffmpeg") and shutil.which("ffprobe"):
+        return None
+    if os.name == "nt":
+        local_app = os.environ.get("LOCALAPPDATA") or ""
+        if local_app:
+            candidates = [
+                os.path.join(local_app, "Microsoft", "WinGet", "Links"),
+                *sorted(
+                    glob.glob(os.path.join(local_app, "Microsoft", "WinGet", "Packages", "Gyan.FFmpeg*", "*", "bin")),
+                    reverse=True,
+                ),
+            ]
+            for folder in candidates:
+                if _has_binaries_in(folder):
+                    return folder
+    return None
 
 
 def _has_ffmpeg() -> bool:

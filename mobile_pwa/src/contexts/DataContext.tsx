@@ -1,10 +1,11 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   getSongs, getAnalytics, getPlaylists, getArtists, ping, getPlaylist,
-  getWrappedAnalytics, toggleDownload, getBaseUrl,
+  getWrappedAnalytics, toggleDownload, getBaseUrl, syncLogs,
 } from '../api/client';
 import { kvGet, kvSet, type PlaylogEntry } from '../storage/db';
 import { flushAll, getQueuedLogs, subscribePlaylogs } from '../storage/playlogQueue';
+import { notifyLyricsUpdated } from '../storage/lyricsCache';
 import {
   initSongStorage, getDownloadedIds, subscribeDownloads,
   downloadSong, deleteSongLocal, syncDownloadedSongs,
@@ -251,6 +252,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const refreshAll = useCallback(async () => {
     await Promise.all([refreshSongs(), refreshAnalytics(), refreshPlaylists(), refreshArtists()]);
+    if (onlineRef.current) {
+      notifyLyricsUpdated();
+      const latest = (await kvGet<Song[]>(CACHE_SONGS)) || [];
+      syncDownloadedSongs(latest).then(() => notifyLyricsUpdated()).catch(() => {});
+    }
   }, [refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists]);
 
   const checkOnline = useCallback(async () => {
@@ -264,13 +270,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       const justCameOnline = !onlineRef.current;
       onlineRef.current = true;
       setOnline(true);
-      flushAll().catch(() => {});
 
       if (justCameOnline) {
+        await flushAll().catch(() => {});
+        syncLogs([]).catch(() => {});
         await refreshAll();
-        // Re-sync covers and lyrics for downloaded songs in background
-        const latest = (await kvGet<Song[]>(CACHE_SONGS)) || [];
-        syncDownloadedSongs(latest).catch(() => {});
+        window.dispatchEvent(new Event('spectrum-synced'));
+      } else {
+        flushAll().catch(() => {});
       }
       return true;
     } catch {
@@ -290,8 +297,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       }
       const returnedFromBg = wasHiddenRef.current;
       wasHiddenRef.current = false;
+      const wasOnline = onlineRef.current;
       const isUp = await checkOnline();
       if (isUp && returnedFromBg) {
+        if (wasOnline) {
+          await refreshAll();
+        }
         refreshAnalytics(true);
       }
     };

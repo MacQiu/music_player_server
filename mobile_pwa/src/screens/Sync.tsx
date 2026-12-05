@@ -8,8 +8,9 @@ import { useData } from '../contexts/DataContext';
 import { useNav } from '../navigation/Navigator';
 import { getSongs, getBaseUrl, syncLogs } from '../api/client';
 import { flushAll, getQueueSize } from '../storage/playlogQueue';
+import { notifyLyricsUpdated } from '../storage/lyricsCache';
 import { getStorageEstimate, requestPersistentStorage } from '../storage/db';
-import { getDownloadedBytes } from '../storage/songStorage';
+import { getDownloadedBytes, syncDownloadedSongs } from '../storage/songStorage';
 import { fmtBytes } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { Song } from '../types';
@@ -50,8 +51,16 @@ export default function SyncScreen() {
   const doSync = async () => {
     setLoading(l => ({ ...l, sync: true }));
     try {
+      const isUp = await checkOnline();
+      if (!isUp) throw new Error('offline');
       await flushAll();
       await syncLogs([]);
+      await refreshAll();
+      const latest = await getSongs().catch(() => songs);
+      if (Array.isArray(latest)) {
+        await syncDownloadedSongs(latest).catch(() => {});
+      }
+      notifyLyricsUpdated();
       setSyncOk(true);
       window.dispatchEvent(new Event('spectrum-synced'));
     } catch {
