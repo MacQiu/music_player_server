@@ -1,7 +1,8 @@
 import { useState, useRef, useMemo, useCallback } from 'react';
-import { deleteSong, addSongToPlaylist, uploadCover, attachSongAudio, removeSongAudio, reorderLibrary } from '../api/client';
+import { deleteSong, addSongToPlaylist, uploadCover, reorderLibrary } from '../api/client';
 import SongView, { TableHeader } from '../components/SongView';
 import SongContextMenu from '../components/SongContextMenu';
+import { useAttachAudio } from '../components/useAttachAudio';
 
 function sortSongs(list, field, dir) {
   const cmp = (a, b) => {
@@ -25,9 +26,8 @@ export default function DesktopLibrary({
   const [search, setSearch] = useState('');
   const [contextMenu, setContextMenu] = useState(null);
   const coverInputRef = useRef(null);
-  const audioInputRef = useRef(null);
   const [coverSongId, setCoverSongId] = useState(null);
-  const [audioSongId, setAudioSongId] = useState(null);
+  const { openPicker: openAudioModal, removeAudio: handleRemoveAudio, input: audioModal } = useAttachAudio(onRefreshSongs);
   const [sortField, setSortField] = useState(null);
   const [sortDir, setSortDir] = useState('asc');
   const [dragIdx, setDragIdx] = useState(null);
@@ -119,35 +119,9 @@ export default function DesktopLibrary({
     e.target.value = '';
   };
 
-  const handleAddAudio = (songId) => {
-    setAudioSongId(songId);
+  const handleAddAudio = (song) => {
     closeContext();
-    setTimeout(() => audioInputRef.current?.click(), 0);
-  };
-
-  const handleRemoveAudio = async (song) => {
-    closeContext();
-    if (!song?.id) return;
-    if (!window.confirm(`Remove audio from "${song.title}"? The track will become a blank placeholder.`)) return;
-    try {
-      await removeSongAudio(song.id);
-      onRefreshSongs();
-    } catch (err) {
-      alert(`Could not remove audio: ${err.message}`);
-    }
-  };
-
-  const handleAudioFile = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file || !audioSongId) return;
-    try {
-      await attachSongAudio(audioSongId, file);
-      onRefreshSongs();
-    } catch (err) {
-      alert(`Could not add audio: ${err.message}`);
-    }
-    setAudioSongId(null);
-    e.target.value = '';
+    openAudioModal(song);
   };
 
   const isInManualQueue = (songId) => manualQueue?.some(s => s.id === songId);
@@ -160,7 +134,7 @@ export default function DesktopLibrary({
   return (
     <div className="lib-page" onClick={closeContext}>
       <input type="file" ref={coverInputRef} accept="image/*" style={{ display: 'none' }} onChange={handleCoverFile} />
-      <input type="file" ref={audioInputRef} accept=".mp3,.wav,audio/mpeg,audio/wav" style={{ display: 'none' }} onChange={handleAudioFile} />
+      {audioModal}
 
       <div className="lib-page__header">
         <h1 className="lib-page__title">All Songs</h1>
