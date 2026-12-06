@@ -157,8 +157,18 @@ export default function PlayerScreen() {
   useEffect(() => {
     const jump = Math.abs(currentTime - prevTime.current);
     prevTime.current = currentTime;
-    setAnimatePan(!sliding && jump <= 2);
+    setAnimatePan(!sliding && jump <= 1.5);
   }, [currentTime, sliding]);
+
+  useEffect(() => {
+    const onVis = () => {
+      // Disable transition when backgrounding or returning so the cover snaps
+      // straight to the live playback position without visibly "catching up".
+      setAnimatePan(false);
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
   useEffect(() => () => { if (settleTimer.current) clearTimeout(settleTimer.current); }, []);
 

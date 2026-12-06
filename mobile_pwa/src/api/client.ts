@@ -4,6 +4,15 @@ const SERVER_KEY = 'mp_server_url';
 const TOKEN_KEY = 'mp_api_token';
 let _baseUrl = '';
 let _apiToken = '';
+let _serverOnline = false;
+
+export function setServerOnline(v: boolean): void {
+  _serverOnline = v;
+}
+
+export function isServerOnline(): boolean {
+  return _serverOnline;
+}
 
 export async function loadServerUrl(): Promise<string> {
   const [url, token] = await Promise.all([

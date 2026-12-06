@@ -10,6 +10,7 @@ import {
 import { SortableContext, useSortable, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import CoverImage from '../components/CoverImage';
+import type { PlayingIndicatorState } from '../components/PlayingOverlay';
 import SelectionBar, { type SelectionAction } from '../components/SelectionBar';
 import Sheet, { SheetItem, SheetDivider } from '../components/Sheet';
 import AddToPlaylistOverlay from '../components/AddToPlaylistOverlay';
@@ -26,12 +27,13 @@ import { fmtClock, fmtDuration, isPlaybackPlaylist } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { PlaylistDetail, Song } from '../types';
 
-function PlaylistSongRow({ song, imgVersion, selectMode, selected, isWrapped, onPress, onLongPress, onMenu }: {
+function PlaylistSongRow({ song, imgVersion, selectMode, selected, isWrapped, playingState, onPress, onLongPress, onMenu }: {
   song: Song;
   imgVersion: number;
   selectMode: boolean;
   selected: boolean;
   isWrapped: boolean;
+  playingState?: PlayingIndicatorState;
   onPress: () => void;
   onLongPress?: () => void;
   onMenu: () => void;
@@ -44,7 +46,7 @@ function PlaylistSongRow({ song, imgVersion, selectMode, selected, isWrapped, on
           {selected && <IoCheckmark size={14} color="#000" />}
         </span>
       )}
-      <CoverImage coverUrl={song.cover_url} songId={song.id} size={44} imgVersion={imgVersion} />
+      <CoverImage coverUrl={song.cover_url} songId={song.id} size={44} imgVersion={imgVersion} playingState={playingState} />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="pl-song-title ellipsis">{song.title}</div>
         <div className="pl-song-artist ellipsis">{song.is_blank ? 'No audio' : (song.artist || 'Unknown')}</div>
@@ -96,7 +98,8 @@ export default function PlaylistScreen({ id }: { id: string }) {
   const {
     songs, playlists, online, imgVersion, refreshPlaylists, loadPlaylist, downloadSongs, removeDownloads,
   } = useData();
-  const { playSong, addToQueue } = usePlayer();
+  const { playSong, addToQueue, currentSong, playing } = usePlayer();
+  const activeState: PlayingIndicatorState = playing ? 'playing' : 'paused';
   const [playlist, setPlaylist] = useState<PlaylistDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [showAddSongs, setShowAddSongs] = useState(false);
@@ -259,7 +262,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
   const handlePlayAll = () => {
     const playable = plSongs.filter(s => !s.is_blank);
     if (playable.length === 0) return;
-    playSong(playable[0], playable);
+    playSong(playable[0], playable, { type: 'playlist', id });
   };
 
   const totalDuration = plSongs.reduce((acc, s) => acc + (s.duration || 0), 0);
@@ -375,9 +378,10 @@ export default function PlaylistScreen({ id }: { id: string }) {
                 selectMode={multiSelect.selectionMode}
                 selected={multiSelect.isSelected(song.id)}
                 isWrapped={isWrapped}
+                playingState={currentSong?.id === song.id ? activeState : null}
                 onPress={multiSelect.selectionMode
                   ? () => multiSelect.toggleSelection(song.id)
-                  : () => playSong(song, plSongs)}
+                  : () => playSong(song, plSongs, { type: 'playlist', id })}
                 onLongPress={!isWrapped && !multiSelect.selectionMode ? () => multiSelect.enterSelectionMode(song.id) : undefined}
                 onMenu={() => setMenuSong(song)} />
             ))
@@ -412,7 +416,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
 
       <Sheet open={!!menuSong && !multiSelect.selectionMode} onClose={() => setMenuSong(null)} title={menuSong?.title}>
         <SheetItem icon={<IoPlay size={20} />} label="Play Now" onClick={() => {
-          if (menuSong) { playSong(menuSong, plSongs); setMenuSong(null); }
+          if (menuSong) { playSong(menuSong, plSongs, { type: 'playlist', id }); setMenuSong(null); }
         }} />
         <SheetItem icon={<IoList size={20} />} label="Add to Queue" onClick={() => {
           if (menuSong) { addToQueue(menuSong); setMenuSong(null); }

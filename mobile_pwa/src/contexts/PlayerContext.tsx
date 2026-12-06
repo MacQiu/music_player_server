@@ -1,18 +1,27 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
-import { getBaseUrl, getCoverUrl } from '../api/client';
+import { getBaseUrl, getCoverUrl, isServerOnline } from '../api/client';
 import { kvGet, kvSet } from '../storage/db';
-import { getPlayableUri, getLocalImageUrl } from '../storage/songStorage';
+import { getPlayableUri, getLocalImageUrl, isSongDownloaded } from '../storage/songStorage';
 import { enqueueLog } from '../storage/playlogQueue';
 import type { Song } from '../types';
 
 export type { Song };
 type RepeatMode = 'none' | 'playlist' | 'song';
 
+export type PlaybackSource =
+  | { type: 'library' }
+  | { type: 'playlist'; id: string }
+  | { type: 'artist'; artist: string }
+  | { type: 'album'; artist: string; album: string }
+  | { type: 'home' }
+  | null;
+
 interface PlayerState {
   playing: boolean;
   currentTime: number;
   duration: number;
   currentSong: Song | null;
+  playbackSource: PlaybackSource;
   sourceList: Song[];
   sourceIndex: number;
   manualQueue: Song[];
@@ -22,7 +31,7 @@ interface PlayerState {
 }
 
 interface PlayerActions {
-  playSong: (song: Song, contextSongs?: Song[]) => void;
+  playSong: (song: Song, contextSongs?: Song[], source?: PlaybackSource) => void;
   toggle: () => void;
   seek: (time: number) => void;
   playNext: () => void;
@@ -54,6 +63,7 @@ const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAE
 interface ResumeState {
   song: Song;
   position: number;
+  playbackSource?: PlaybackSource;
   sourceList: Song[];
   sourceIndex: number;
   manualQueue: Song[];
@@ -86,6 +96,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [playbackError, setPlaybackError] = useState<string | null>(null);
 
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
+  const [playbackSource, setPlaybackSource] = useState<PlaybackSource>(null);
   const [sourceList, setSourceList] = useState<Song[]>([]);
   const [sourceIndex, setSourceIndex] = useState(-1);
   const [manualQueue, setManualQueue] = useState<Song[]>([]);
@@ -119,10 +130,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // ---- Persisted state ----
 
-  const stateRef = useRef({ sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled });
+  const stateRef = useRef({ sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled, playbackSource });
   useEffect(() => {
-    stateRef.current = { sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled };
-  }, [sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled]);
+    stateRef.current = { sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled, playbackSource };
+  }, [sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled, playbackSource]);
 
   const saveResume = useCallback(() => {
     const song = currentSongRef.current;
@@ -131,6 +142,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     const data: ResumeState = {
       song,
       position: audio.currentTime || resumeSeekRef.current || 0,
+      playbackSource: s.playbackSource,
       sourceList: s.sourceList,
       sourceIndex: s.sourceIndex,
       manualQueue: s.manualQueue,
@@ -143,20 +155,26 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     saveResume();
-  }, [currentSong, sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled, saveResume]);
+  }, [currentSong, playbackSource, sourceList, sourceIndex, manualQueue, repeatMode, shuffleEnabled, saveResume]);
 
   useEffect(() => {
-    const onHide = () => {
-      if (document.visibilityState === 'hidden') saveResume();
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        saveResume();
+      } else if (document.visibilityState === 'visible') {
+        if (audio.getAttribute('src') && audio.src !== SILENT_WAV) {
+          setCurrentTime(audio.currentTime);
+        }
+      }
     };
     const onPageHide = () => {
       flushListened();
       saveResume();
     };
-    document.addEventListener('visibilitychange', onHide);
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pagehide', onPageHide);
     return () => {
-      document.removeEventListener('visibilitychange', onHide);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pagehide', onPageHide);
     };
   }, [saveResume, flushListened]);
@@ -166,6 +184,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     (async () => {
       const data = await kvGet<ResumeState>(STORAGE_KEY);
       if (data?.song && !currentSongRef.current) {
+        setPlaybackSource(data.playbackSource ?? null);
         setSourceList(data.sourceList || [data.song]);
         setSourceIndex(data.sourceIndex ?? 0);
         setManualQueue(data.manualQueue || []);
@@ -231,7 +250,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       objectUrlRef.current = null;
     }
 
-    if (!playable) {
+    if (!playable || (!isSongDownloaded(song.id) && !isServerOnline())) {
       audio.removeAttribute('src');
       audio.load();
       setPlaying(false);
@@ -417,9 +436,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   // --- Queue operations ---
 
+  const isSongPlayable = useCallback((s: Song | undefined | null) => {
+    if (!s || s.is_blank) return false;
+    if (!isServerOnline() && !isSongDownloaded(s.id)) return false;
+    return true;
+  }, []);
+
   const playNextInner = useCallback((forceAutoPlay?: boolean) => {
     const wantPlay = forceAutoPlay ?? (!audio.paused || loadingAutoPlayRef.current);
-    const queuedIdx = manualQueue.findIndex(s => !s.is_blank);
+    const queuedIdx = manualQueue.findIndex(s => isSongPlayable(s));
     if (queuedIdx >= 0) {
       const next = manualQueue[queuedIdx];
       setManualQueue(prev => prev.filter((_, i) => i !== queuedIdx));
@@ -429,13 +454,13 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     const advance = (from: number) => {
       for (let i = from; i < sourceList.length; i++) {
-        if (!sourceList[i].is_blank) return i;
+        if (isSongPlayable(sourceList[i])) return i;
       }
       return -1;
     };
     let nextIdx = advance(sourceIndex + 1);
     if (nextIdx < 0 && repeatMode === 'playlist') nextIdx = advance(0);
-    if (nextIdx >= 0 && sourceList[nextIdx] && !sourceList[nextIdx].is_blank) {
+    if (nextIdx >= 0 && isSongPlayable(sourceList[nextIdx])) {
       setSourceIndex(nextIdx);
       shouldPlayRef.current = wantPlay;
       setCurrentSong(sourceList[nextIdx]);
@@ -443,7 +468,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     shouldPlayRef.current = false;
     setPlaying(false);
-  }, [manualQueue, sourceIndex, sourceList, repeatMode]);
+  }, [manualQueue, sourceIndex, sourceList, repeatMode, isSongPlayable]);
 
   useEffect(() => {
     handleSongEndRef.current = () => {
@@ -470,12 +495,14 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     loadSong(currentSong, shouldPlayRef.current, seekTo);
   }, [currentSong?.id]);
 
-  const playSong = useCallback((song: Song, contextSongs?: Song[]) => {
+  const playSong = useCallback((song: Song, contextSongs?: Song[], source?: PlaybackSource) => {
     if (song?.is_blank) return;
+    if (!isServerOnline() && !isSongDownloaded(song.id)) return;
     const list = contextSongs || sourceList;
     const idx = list.findIndex(s => s.id === song.id);
     flushListened();
     failStreakRef.current = 0;
+    if (source !== undefined) setPlaybackSource(source);
     setSourceList(list.length ? list : [song]);
     setSourceIndex(idx >= 0 ? idx : 0);
     setManualQueue([]);
@@ -534,7 +561,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
     let prevIdx = -1;
     for (let i = sourceIndex - 1; i >= 0; i--) {
-      if (!sourceList[i].is_blank) { prevIdx = i; break; }
+      if (isSongPlayable(sourceList[i])) { prevIdx = i; break; }
     }
     if (prevIdx >= 0) {
       flushListened();
@@ -661,7 +688,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
   const value: PlayerContextType = {
     playing, currentTime, duration, playbackError,
-    currentSong, sourceList, sourceIndex, manualQueue,
+    currentSong, playbackSource, sourceList, sourceIndex, manualQueue,
     repeatMode, shuffleEnabled,
     playSong, toggle, seek,
     playNext, playPrevious,

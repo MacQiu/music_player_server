@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   getSongs, getAnalytics, getPlaylists, getArtists, ping, getPlaylist,
-  getWrappedAnalytics, toggleDownload, getBaseUrl, syncLogs,
+  getWrappedAnalytics, toggleDownload, getBaseUrl, syncLogs, setServerOnline,
 } from '../api/client';
 import { kvGet, kvSet, type PlaylogEntry } from '../storage/db';
 import { flushAll, getQueuedLogs, subscribePlaylogs } from '../storage/playlogQueue';
@@ -262,6 +262,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const checkOnline = useCallback(async () => {
     if (!getBaseUrl()) {
       onlineRef.current = false;
+      setServerOnline(false);
       setOnline(false);
       return false;
     }
@@ -269,6 +270,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       await ping();
       const justCameOnline = !onlineRef.current;
       onlineRef.current = true;
+      setServerOnline(true);
       setOnline(true);
 
       if (justCameOnline) {
@@ -282,6 +284,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       return true;
     } catch {
       onlineRef.current = false;
+      setServerOnline(false);
       setOnline(false);
       return false;
     }

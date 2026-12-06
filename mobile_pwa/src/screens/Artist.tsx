@@ -23,7 +23,8 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
     songs, artists, online, imgVersion, refreshArtists, refreshSongs, bumpImgVersion,
     downloadSongs, removeDownloads,
   } = useData();
-  const { playSong, addToQueue } = usePlayer();
+  const { playSong, addToQueue, currentSong, playing, playbackSource } = usePlayer();
+  const activeState = playing ? 'playing' as const : 'paused' as const;
   const [uploading, setUploading] = useState(false);
   const [showAllTracks, setShowAllTracks] = useState(false);
   const [menuSong, setMenuSong] = useState<Song | null>(null);
@@ -91,7 +92,7 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
 
   const handlePlayAll = () => {
     if (popularAll.length === 0) return;
-    playSong(popularAll[0], popularAll);
+    playSong(popularAll[0], popularAll, { type: 'artist', artist: artistName });
   };
 
   const submitRename = async () => {
@@ -174,9 +175,10 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
         <div className="artist-section">
           <div className="artist-section-title">Popular</div>
           {popularTracks.map((song, idx) => (
-            <div key={song.id} className="artist-song-row" onClick={() => playSong(song, popularAll)}>
+            <div key={song.id} className="artist-song-row" onClick={() => playSong(song, popularAll, { type: 'artist', artist: artistName })}>
               <span className="track-num">{idx + 1}</span>
-              <CoverImage coverUrl={song.cover_url} songId={song.id} size={44} imgVersion={imgVersion} />
+              <CoverImage coverUrl={song.cover_url} songId={song.id} size={44} imgVersion={imgVersion}
+                playingState={currentSong?.id === song.id ? activeState : null} />
               <div style={{ flex: 1, minWidth: 0 }}>
                 <MarqueeText text={song.title} className="pl-song-title" />
                 <div className="pl-song-artist ellipsis">
@@ -208,7 +210,24 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
               <div key={item.album} className="album-card"
                 onClick={() => push({ name: 'album', artist: artistName, album: item.album })}>
                 <div className="album-cover">
-                  <CoverImage coverUrl={item.cover?.cover_url} songId={item.cover?.id} size={140} imgVersion={imgVersion} />
+                  <CoverImage
+                    coverUrl={item.cover?.cover_url}
+                    songId={item.cover?.id}
+                    size={140}
+                    imgVersion={imgVersion}
+                    playingState={
+                      currentSong && (
+                        (playbackSource?.type === 'album' &&
+                          playbackSource.artist === artistName &&
+                          playbackSource.album === item.album) ||
+                        (playbackSource?.type === 'artist' &&
+                          playbackSource.artist === artistName &&
+                          (currentSong.album || 'Singles') === item.album)
+                      )
+                        ? activeState
+                        : null
+                    }
+                  />
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                   <div style={{ flex: 1, minWidth: 0 }}>
@@ -238,7 +257,7 @@ export default function ArtistScreen({ artistName }: { artistName: string }) {
 
       <Sheet open={!!menuSong} onClose={() => setMenuSong(null)} title={menuSong?.title}>
         <SheetItem icon={<IoPlay size={20} />} label="Play Now" onClick={() => {
-          if (menuSong) { playSong(menuSong, popularAll); setMenuSong(null); }
+          if (menuSong) { playSong(menuSong, popularAll, { type: 'artist', artist: artistName }); setMenuSong(null); }
         }} />
         <SheetItem icon={<IoList size={20} />} label="Add to Queue" onClick={() => {
           if (menuSong) { addToQueue(menuSong); setMenuSong(null); }
