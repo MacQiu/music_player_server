@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useCallback } from 'react';
 import CoverImage from '../components/CoverImage';
+import type { PlayingIndicatorState } from '../components/PlayingOverlay';
 import ScrollPage from '../components/ScrollPage';
 import { useData } from '../contexts/DataContext';
 import { usePlayer } from '../contexts/PlayerContext';
@@ -8,10 +9,10 @@ import { createPlaylist } from '../api/client';
 import { isPlaybackPlaylist, playbackYear } from '../utils/format';
 import WrappedSyncBanner from '../components/WrappedSyncBanner';
 
-function HorizontalCard({ title, coverUrl, songId, onPress, imgVersion }: any) {
+function HorizontalCard({ title, coverUrl, songId, onPress, imgVersion, playingState }: any) {
   return (
     <div className="hcard" onClick={onPress}>
-      <CoverImage coverUrl={coverUrl} songId={songId} size={56} imgVersion={imgVersion} />
+      <CoverImage coverUrl={coverUrl} songId={songId} size={56} imgVersion={imgVersion} playingState={playingState} />
       <div className="hcard-title ellipsis">{title}</div>
     </div>
   );
@@ -32,16 +33,17 @@ interface CardProps {
   onPress: () => void;
   imgVersion?: number;
   dashed?: boolean;
+  playingState?: PlayingIndicatorState;
 }
 
 const CARD_IMG_SIZE = 150 - 8 * 2;
 
-function Card({ title, subtitle, coverUrl, songId, cacheKey, placeholder = '\u266A', round, onPress, imgVersion, dashed }: CardProps) {
+function Card({ title, subtitle, coverUrl, songId, cacheKey, placeholder = '\u266A', round, onPress, imgVersion, dashed, playingState }: CardProps) {
   return (
     <div className={`card ${dashed ? 'dashed' : ''}`} onClick={onPress}>
       <div className="card-img" style={round ? { borderRadius: '50%' } : undefined}>
         <CoverImage coverUrl={coverUrl} songId={songId} cacheKey={cacheKey} size={CARD_IMG_SIZE}
-          round={round} placeholder={placeholder} imgVersion={imgVersion} />
+          round={round} placeholder={placeholder} imgVersion={imgVersion} playingState={playingState} />
       </div>
       <div className="card-title ellipsis">{title}</div>
       <div className="card-sub ellipsis">{subtitle}</div>
@@ -55,7 +57,8 @@ function CardRow({ children }: { children: React.ReactNode }) {
 
 export default function HomeScreen() {
   const { songs, analytics, playlists, artists, imgVersion, refreshPlaylists, refreshAll, online } = useData();
-  const { playSong } = usePlayer();
+  const { playSong, currentSong, playing, playbackSource } = usePlayer();
+  const activeState: PlayingIndicatorState = playing ? 'playing' : 'paused';
   const { push } = useNav();
   const [showNewPlaylist, setShowNewPlaylist] = useState(false);
   const [newName, setNewName] = useState('');
@@ -76,14 +79,18 @@ export default function HomeScreen() {
   }, [analytics, safeSongs]);
 
   const derivedArtists = useMemo(() => {
-    if (artists && artists.length > 0) return artists;
-    const map: Record<string, any> = {};
-    safeSongs.forEach(s => {
-      const key = s.artist || 'Unknown';
-      if (!map[key]) map[key] = { name: key, song_count: 0, image_url: null };
-      map[key].song_count++;
-    });
-    return Object.values(map);
+    const list = artists && artists.length > 0
+      ? [...artists]
+      : (() => {
+          const map: Record<string, any> = {};
+          safeSongs.forEach(s => {
+            const key = s.artist || 'Unknown';
+            if (!map[key]) map[key] = { name: key, song_count: 0, image_url: null };
+            map[key].song_count++;
+          });
+          return Object.values(map);
+        })();
+    return list.sort((a: any, b: any) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' }));
   }, [artists, safeSongs]);
 
   const recommendations = analytics?.recommendations ?? [];
@@ -125,7 +132,8 @@ export default function HomeScreen() {
             {topTracks.slice(0, 4).map((s: any) => (
               <HorizontalCard key={s.id} title={s.title}
                 coverUrl={s.cover_url} songId={s.id} imgVersion={imgVersion}
-                onPress={() => playSong(s, safeSongs)} />
+                playingState={currentSong?.id === s.id ? activeState : null}
+                onPress={() => playSong(s, safeSongs, { type: 'home' })} />
             ))}
           </div>
         )}
@@ -146,7 +154,8 @@ export default function HomeScreen() {
                 return (
                   <Card key={r.id} title={r.title} subtitle={r.artist || 'Unknown'}
                     coverUrl={r.cover_url} songId={r.id} imgVersion={imgVersion} placeholder={'\u2605'}
-                    onPress={() => { if (full) playSong(full, safeSongs); }} />
+                    playingState={currentSong?.id === r.id ? activeState : null}
+                    onPress={() => { if (full) playSong(full, safeSongs, { type: 'home' }); }} />
                 );
               })}
             </CardRow>
@@ -159,6 +168,7 @@ export default function HomeScreen() {
             <Card key={p.id} title={p.name}
               subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
               coverUrl={p.cover_url} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion}
+              playingState={currentSong && playbackSource?.type === 'playlist' && playbackSource.id === p.id ? activeState : null}
               onPress={() => push({ name: 'playlist', id: p.id })} />
           ))}
           {userPlaylists.length > playlistLimit && (
@@ -205,6 +215,7 @@ export default function HomeScreen() {
                 <Card key={p.id} title={p.name}
                   subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
                   coverUrl={p.cover_url} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion} placeholder={'\uD83C\uDF81'}
+                  playingState={currentSong && playbackSource?.type === 'playlist' && playbackSource.id === p.id ? activeState : null}
                   onPress={() => push({ name: 'playlist', id: p.id })} />
               ))}
               {wrappedPlaylists.length > wrappedLimit && (

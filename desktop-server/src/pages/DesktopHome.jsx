@@ -28,6 +28,11 @@ export default function DesktopHome({
 
   const recommendations = analytics?.recommendations ?? [];
 
+  const sortedArtists = useMemo(
+    () => [...(artists || [])].sort((a, b) => (a.name || '').localeCompare(b.name || '', undefined, { sensitivity: 'base' })),
+    [artists],
+  );
+
   const isPlaybackPlaylist = (name) => /^Your \d{4} Playback$/.test(name);
   const playbackYear = (name) => Number((/^Your (\d{4}) Playback$/.exec(name) || [])[1] || 0);
   const userPlaylists = useMemo(() => (playlists || []).filter(p => !isPlaybackPlaylist(p.name)), [playlists]);
@@ -139,11 +144,11 @@ export default function DesktopHome({
         )}
       </section>
 
-      {artists.length > 0 && (
+      {sortedArtists.length > 0 && (
         <section className="home-page__section">
           <SectionHeader title="Artists" />
           <div className="home-page__grid">
-            {artists.slice(0, artistLimit).map((a) => (
+            {sortedArtists.slice(0, artistLimit).map((a) => (
               <GridCard key={a.name}
                 imgSrc={a.image_url ? `/api${a.image_url}${iv}` : null}
                 title={a.name}
@@ -153,10 +158,10 @@ export default function DesktopHome({
                 placeholder="🎤"
               />
             ))}
-            {artists.length > artistLimit && (
+            {sortedArtists.length > artistLimit && (
               <GridCard
                 title="Show More"
-                subtitle={`${artists.length - artistLimit} more`}
+                subtitle={`${sortedArtists.length - artistLimit} more`}
                 round
                 dashed
                 placeholder="•••"

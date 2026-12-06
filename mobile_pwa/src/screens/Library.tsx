@@ -37,7 +37,8 @@ export default function LibraryScreen() {
   const playlists = data.playlists || [];
   const artists = data.artists || [];
   const { imgVersion, bumpImgVersion, refreshSongs, refreshAll, online, downloadProgress, downloadSongs, removeDownloads } = data;
-  const { playSong, addToQueue } = usePlayer();
+  const { playSong, addToQueue, currentSong, playing, playbackSource } = usePlayer();
+  const activeState = playing ? 'playing' as const : 'paused' as const;
   const { push } = useNav();
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<FilterType>('all');
@@ -108,7 +109,7 @@ export default function LibraryScreen() {
   const handleItemPress = (item: any) => {
     if (item.type === 'playlist' || item.type === 'wrapped') push({ name: 'playlist', id: item.playlistId });
     else if (item.type === 'artist') push({ name: 'artist', artist: item.name });
-    else if (item.type === 'song') playSong(item.song, songs);
+    else if (item.type === 'song') playSong(item.song, songs, { type: 'library' });
   };
 
   const handleSetCover = async (song: Song) => {
@@ -229,7 +230,7 @@ export default function LibraryScreen() {
                 <SongRow
                   key={item.id}
                   song={item.song}
-                  onPress={() => playSong(item.song, songs)}
+                  onPress={() => playSong(item.song, songs, { type: 'library' })}
                   onLongPress={() => multiSelect.enterSelectionMode(item.song.id)}
                   imgVersion={imgVersion}
                   dimmed={!item.song.downloaded || !!item.song.is_blank}
@@ -237,6 +238,7 @@ export default function LibraryScreen() {
                   selectionMode={multiSelect.selectionMode}
                   selected={multiSelect.isSelected(item.song.id)}
                   onSelect={() => multiSelect.toggleSelection(item.song.id)}
+                  playingState={currentSong?.id === item.song.id ? activeState : null}
                   rightElement={
                     <button className="more-btn" onClick={() => setMenuSong(item.song)} aria-label="More">
                       <IoEllipsisHorizontal size={20} />
@@ -255,6 +257,14 @@ export default function LibraryScreen() {
                   round={item.type === 'artist'}
                   placeholder={item.type === 'artist' ? '\uD83C\uDFA4' : '\u266A'}
                   imgVersion={imgVersion}
+                  playingState={
+                    (item.type === 'playlist' || item.type === 'wrapped') &&
+                    currentSong &&
+                    playbackSource?.type === 'playlist' &&
+                    playbackSource.id === item.playlistId
+                      ? activeState
+                      : null
+                  }
                 />
                 <div className="lib-info">
                   <div className="lib-name ellipsis">{item.name}</div>
@@ -281,7 +291,7 @@ export default function LibraryScreen() {
 
       <Sheet open={!!menuSong && !multiSelect.selectionMode} onClose={() => setMenuSong(null)} title={menuSong?.title}>
         <SheetItem icon={<IoPlay size={20} />} label="Play Now"
-          onClick={() => { if (menuSong) { playSong(menuSong, songs); setMenuSong(null); } }} />
+          onClick={() => { if (menuSong) { playSong(menuSong, songs, { type: 'library' }); setMenuSong(null); } }} />
         <SheetItem icon={<IoList size={20} />} label="Add to Queue"
           onClick={() => { if (menuSong) { addToQueue(menuSong); setMenuSong(null); } }} />
         <SheetItem icon={<IoImage size={20} />} label="Set Cover"

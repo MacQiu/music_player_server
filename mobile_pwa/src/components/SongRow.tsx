@@ -1,6 +1,7 @@
 import React from 'react';
 import { IoCheckmark } from 'react-icons/io5';
 import CoverImage from './CoverImage';
+import type { PlayingIndicatorState } from './PlayingOverlay';
 import MarqueeText from './MarqueeText';
 import { usePress } from '../hooks/usePress';
 import { fmtClock } from '../utils/format';
@@ -17,11 +18,12 @@ interface Props {
   selectionMode?: boolean;
   selected?: boolean;
   onSelect?: () => void;
+  playingState?: PlayingIndicatorState;
 }
 
 export default function SongRow({
   song, onPress, onLongPress, rightElement, imgVersion, dimmed, subtitle,
-  selectionMode, selected, onSelect,
+  selectionMode, selected, onSelect, playingState,
 }: Props) {
   const press = usePress(selectionMode ? onSelect : onPress, selectionMode ? undefined : onLongPress);
 
@@ -35,7 +37,7 @@ export default function SongRow({
           {selected && <IoCheckmark size={16} color="#000" />}
         </div>
       )}
-      <CoverImage coverUrl={song.cover_url} songId={song.id} size={52} imgVersion={imgVersion} />
+      <CoverImage coverUrl={song.cover_url} songId={song.id} size={52} imgVersion={imgVersion} playingState={playingState} />
       <div className="song-row-info">
         <MarqueeText text={song.title} className="song-row-title" />
         <div className="song-row-artist ellipsis">{song.artist || 'Unknown Artist'}</div>

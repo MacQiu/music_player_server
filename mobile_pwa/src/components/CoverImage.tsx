@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { imageKeyFor } from '../storage/songStorage';
 import { useCachedImage } from '../hooks/useCachedImage';
+import PlayingOverlay, { type PlayingIndicatorState } from './PlayingOverlay';
 
 interface Props {
   coverUrl?: string | null;
@@ -12,11 +13,12 @@ interface Props {
   imgVersion?: number;
   className?: string;
   style?: React.CSSProperties;
+  playingState?: PlayingIndicatorState;
 }
 
 export default function CoverImage({
   coverUrl, songId, cacheKey, size = 48, round = false, placeholder = '\u266A',
-  imgVersion = 0, className, style,
+  imgVersion = 0, className, style, playingState,
 }: Props) {
   const key = imageKeyFor(coverUrl, songId, cacheKey);
   const [visible, setVisible] = useState(false);
@@ -51,6 +53,7 @@ export default function CoverImage({
           {placeholder}
         </span>
       )}
+      {playingState && <PlayingOverlay state={playingState} large={typeof size === 'number' && size >= 100} />}
     </div>
   );
 }

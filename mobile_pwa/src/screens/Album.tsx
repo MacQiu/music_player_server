@@ -17,7 +17,8 @@ import type { Song } from '../types';
 
 export default function AlbumScreen({ artistName, albumName }: { artistName: string; albumName: string }) {
   const { songs, imgVersion, online, downloadSongs, removeDownloads } = useData();
-  const { playSong, addToQueue } = usePlayer();
+  const { playSong, addToQueue, currentSong, playing } = usePlayer();
+  const activeState = playing ? 'playing' as const : 'paused' as const;
   const { back } = useNav();
 
   const [menuSong, setMenuSong] = useState<Song | null>(null);
@@ -50,7 +51,7 @@ export default function AlbumScreen({ artistName, albumName }: { artistName: str
   const handlePlayAll = () => {
     const playable = albumTracks.filter(s => !s.is_blank);
     if (playable.length === 0) return;
-    playSong(playable[0], albumTracks);
+    playSong(playable[0], albumTracks, { type: 'album', artist: artistName, album: albumName });
   };
 
   return (
@@ -99,11 +100,12 @@ export default function AlbumScreen({ artistName, albumName }: { artistName: str
           <div
             key={song.id}
             className="pl-song-row"
-            onClick={() => !song.is_blank && playSong(song, albumTracks)}
+            onClick={() => !song.is_blank && playSong(song, albumTracks, { type: 'album', artist: artistName, album: albumName })}
             style={song.is_blank ? { opacity: 0.45 } : undefined}
           >
             <span className="track-num">{idx + 1}</span>
-            <CoverImage coverUrl={song.cover_url} songId={song.id} size={44} imgVersion={imgVersion} />
+            <CoverImage coverUrl={song.cover_url} songId={song.id} size={44} imgVersion={imgVersion}
+              playingState={currentSong?.id === song.id ? activeState : null} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <MarqueeText text={song.title} className="pl-song-title" />
               <div className="pl-song-artist ellipsis">
@@ -134,7 +136,7 @@ export default function AlbumScreen({ artistName, albumName }: { artistName: str
       <Sheet open={!!menuSong} onClose={() => setMenuSong(null)} title={menuSong?.title}>
         {menuSong && !menuSong.is_blank && (
           <SheetItem icon={<IoPlay size={20} />} label="Play Now" onClick={() => {
-            playSong(menuSong, albumTracks);
+            playSong(menuSong, albumTracks, { type: 'album', artist: artistName, album: albumName });
             setMenuSong(null);
           }} />
         )}
