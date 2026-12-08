@@ -3,6 +3,7 @@ import { IoSearch, IoEllipsisHorizontal, IoPlay, IoList, IoImage, IoDownload, Io
 import SongRow from '../components/SongRow';
 import SelectionBar, { type SelectionAction } from '../components/SelectionBar';
 import CoverImage from '../components/CoverImage';
+import PlaylistCover, { type CoverSlot } from '../components/PlaylistCover';
 import ScrollPage from '../components/ScrollPage';
 import Sheet, { SheetItem, SheetDivider } from '../components/Sheet';
 import { useData } from '../contexts/DataContext';
@@ -248,24 +249,55 @@ export default function LibraryScreen() {
               );
             }
             if (multiSelect.selectionMode) return null;
+            const isPl = item.type === 'playlist' || item.type === 'wrapped';
+            const plObj = isPl ? playlists.find(p => p.id === item.playlistId) : null;
+            const plSlots: CoverSlot[] = (() => {
+              if (!plObj) return [];
+              if (Array.isArray(plObj.song_ids) && plObj.song_ids.length > 0) {
+                const seen = new Set<string>();
+                const out: CoverSlot[] = [];
+                for (const sid of plObj.song_ids) {
+                  const s = songs.find(x => x.id === sid);
+                  if (!s?.cover_url) continue;
+                  const k = s.cover_path || s.cover_url;
+                  if (seen.has(k)) continue;
+                  seen.add(k);
+                  out.push({ coverUrl: s.cover_url, songId: s.id });
+                  if (out.length === 4) break;
+                }
+                if (out.length > 0) return out;
+              }
+              return Array.isArray(plObj.cover_urls) ? plObj.cover_urls.slice(0, 4).map(u => ({ coverUrl: u })) : [];
+            })();
+            const plPlaying =
+              isPl &&
+              currentSong &&
+              playbackSource?.type === 'playlist' &&
+              playbackSource.id === item.playlistId
+                ? activeState
+                : null;
             return (
               <div key={item.id} className="lib-item" onClick={() => handleItemPress(item)}>
-                <CoverImage
-                  coverUrl={item.type === 'artist' ? item.imageUrl : item.coverUrl}
-                  cacheKey={item.type === 'artist' ? `artist_${item.name}` : `playlist_${item.playlistId}`}
-                  size={48}
-                  round={item.type === 'artist'}
-                  placeholder={item.type === 'artist' ? '\uD83C\uDFA4' : '\u266A'}
-                  imgVersion={imgVersion}
-                  playingState={
-                    (item.type === 'playlist' || item.type === 'wrapped') &&
-                    currentSong &&
-                    playbackSource?.type === 'playlist' &&
-                    playbackSource.id === item.playlistId
-                      ? activeState
-                      : null
-                  }
-                />
+                {isPl && plSlots.length >= 4 ? (
+                  <PlaylistCover
+                    covers={plSlots}
+                    fallbackCoverUrl={item.coverUrl}
+                    cacheKey={`playlist_${item.playlistId}`}
+                    size={48}
+                    imgVersion={imgVersion}
+                    playingState={plPlaying}
+                  />
+                ) : (
+                  <CoverImage
+                    coverUrl={item.type === 'artist' ? item.imageUrl : item.coverUrl}
+                    cacheKey={item.type === 'artist' ? `artist_${item.name}` : `playlist_${item.playlistId}`}
+                    size={48}
+                    round={item.type === 'artist'}
+                    placeholder={item.type === 'artist' ? '\uD83C\uDFA4' : '\u266A'}
+                    imgVersion={imgVersion}
+                    playingState={plPlaying}
+                  />
+                )}
                 <div className="lib-info">
                   <div className="lib-name ellipsis">{item.name}</div>
                   <div className="lib-type ellipsis">{item.subtitle}</div>

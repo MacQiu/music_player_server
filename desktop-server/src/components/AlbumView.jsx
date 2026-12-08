@@ -3,6 +3,7 @@ import { addSongToPlaylist, uploadCover, reorderAlbumSongs } from '../api/client
 import SongView, { TableHeader } from './SongView';
 import SongContextMenu from './SongContextMenu';
 import { useAttachAudio } from './useAttachAudio';
+import { useDragAutoScroll } from '../utils/dragAutoScroll';
 
 function fmtDuration(sec) {
   const m = Math.floor(sec / 60);
@@ -22,6 +23,7 @@ export default function AlbumView({
   const [localSongs, setLocalSongs] = useState(null);
   const [dragIdx, setDragIdx] = useState(null);
   const [dragOverIdx, setDragOverIdx] = useState(null);
+  useDragAutoScroll(dragIdx !== null);
   const containerRef = useRef(null);
   const coverInputRef = useRef(null);
   const coverSongIdRef = useRef(null);

@@ -52,15 +52,19 @@ export default function DesktopAnalytics({ analytics }) {
   const songSource = period === 'all' ? (analytics.top_songs || []) : (periodData?.top_songs || []);
   const artistSource = period === 'all' ? (analytics.top_artists || []) : (periodData?.top_artists || []);
 
-  const songChartData = songSource.map(s => ({
-    name: s.title.length > 18 ? s.title.slice(0, 18) + '...' : s.title,
-    plays: s.play_count, time: Math.round((s.total_time || 0) / 60),
-  }));
+  const songChartData = [...songSource]
+    .sort((a, b) => (b.play_count || 0) - (a.play_count || 0))
+    .map(s => ({
+      name: s.title.length > 18 ? s.title.slice(0, 18) + '...' : s.title,
+      plays: s.play_count, time: Math.round((s.total_time || 0) / 60),
+    }));
 
-  const artistChartData = artistSource.map(a => ({
-    name: (a.artist || '').length > 18 ? a.artist.slice(0, 18) + '...' : (a.artist || ''),
-    plays: a.play_count, time: Math.round((a.total_time || 0) / 60),
-  }));
+  const artistChartData = [...artistSource]
+    .sort((a, b) => (b.total_time || 0) - (a.total_time || 0))
+    .map(a => ({
+      name: (a.artist || '').length > 18 ? a.artist.slice(0, 18) + '...' : (a.artist || ''),
+      plays: a.play_count, time: Math.round((a.total_time || 0) / 60),
+    }));
 
   const historyData = (analytics.play_history || []).map(h => ({
     date: h.date, plays: h.plays, minutes: Math.round((h.total_time || 0) / 60),

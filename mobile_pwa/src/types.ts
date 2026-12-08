@@ -41,6 +41,7 @@ export interface Playlist {
   created_at?: string;
   song_count: number;
   cover_url?: string | null;
+  cover_urls?: string[];
   song_ids?: string[];
 }
 
