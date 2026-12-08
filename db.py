@@ -465,7 +465,7 @@ def _stats_between(conn: sqlite3.Connection, start_date: str, end_date: str) -> 
         WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
           AND s.artist IS NOT NULL AND s.artist <> ''
         GROUP BY s.artist
-        ORDER BY play_count DESC
+        ORDER BY total_time DESC, play_count DESC
         LIMIT 10
         """,
         (start_date, end_date),

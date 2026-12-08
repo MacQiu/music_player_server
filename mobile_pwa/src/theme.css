@@ -191,6 +191,32 @@ img { display: block; -webkit-user-drag: none; user-select: none; }
 
 /* ---------- Cover ---------- */
 
+.pl-collage {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: var(--surface3);
+}
+.pl-action-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s, color 0.15s;
+}
+.pl-action-pill:active { background: rgba(255, 255, 255, 0.22); }
+.pl-action-pill.active { background: var(--accent); color: #000; }
+.pl-action-pill.danger { color: #ff8a8a; }
+
 .cover {
   position: relative;
   flex-shrink: 0;

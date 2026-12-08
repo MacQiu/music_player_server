@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
   getSongs, getAnalytics, getPlaylists, getArtists, ping, getPlaylist,
-  getWrappedAnalytics, toggleDownload, getBaseUrl, syncLogs, setServerOnline,
+  getWrappedAnalytics, getPeriodAnalytics, toggleDownload, getBaseUrl, syncLogs, setServerOnline,
 } from '../api/client';
 import { kvGet, kvSet, type PlaylogEntry } from '../storage/db';
 import { flushAll, getQueuedLogs, subscribePlaylogs } from '../storage/playlogQueue';
@@ -22,6 +22,7 @@ interface DataState {
   error: string | null;
   imgVersion: number;
   downloadProgress: Record<string, number>;
+  queuedLogs: PlaylogEntry[];
 }
 
 interface DataActions {
@@ -35,6 +36,7 @@ interface DataActions {
   bumpImgVersion: () => void;
   loadPlaylist: (id: string) => Promise<PlaylistDetail | null>;
   loadWrapped: (year: number) => Promise<any | null>;
+  loadPeriodAnalytics: (period: 'week' | 'month' | 'year', key?: string) => Promise<{ keys: string[]; key: string; snapshot: any | null }>;
   downloadSongs: (songs: Song[]) => Promise<{ ok: number; failed: number }>;
   removeDownloads: (songs: Song[]) => Promise<void>;
 }
@@ -49,6 +51,8 @@ const CACHE_ARTISTS = 'mp_cached_artists';
 const CACHE_ANALYTICS = 'mp_cached_analytics';
 const playlistKey = (id: string) => `mp_cached_playlist_${id}`;
 const wrappedKey = (year: number) => `mp_cached_wrapped_${year}`;
+const periodKeysCacheKey = (period: string) => `mp_cached_period_keys_${period}`;
+const periodSnapshotCacheKey = (period: string, key: string) => `mp_cached_period_${period}_${key}`;
 
 export function DataProvider({ children }: { children: React.ReactNode }) {
   const [rawSongs, setSongsRaw] = useState<Song[]>([]);
@@ -179,7 +183,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       total_plays: (base.total_plays || 0) + extraPlays,
       total_listening_time: (base.total_listening_time || 0) + extraTime,
       top_songs: [...songMap.values()].sort((a, b) => (b.play_count || 0) - (a.play_count || 0)),
-      top_artists: [...artistMap.values()].sort((a, b) => (b.play_count || 0) - (a.play_count || 0)),
+      top_artists: [...artistMap.values()].sort((a, b) => (b.total_time || 0) - (a.total_time || 0)),
       play_history: [...historyMap.values()].sort((a, b) => String(a.day).localeCompare(String(b.day))),
     };
   }, [rawAnalytics, queuedLogs, rawSongs]);
@@ -223,6 +227,13 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setRawAnalytics(merged);
       analyticsRef.current = merged;
       kvSet(CACHE_ANALYTICS, merged);
+      // Pre-cache current week, month, and year snapshots for offline analytics
+      for (const p of ['week', 'month', 'year'] as const) {
+        getPeriodAnalytics(p).then(res => {
+          if (res?.keys) kvSet(periodKeysCacheKey(p), res.keys);
+          if (res?.key && res?.snapshot) kvSet(periodSnapshotCacheKey(p, res.key), res.snapshot);
+        }).catch(() => {});
+      }
     } catch { }
     finally { setAnalyticsLoading(false); }
   }, []);
@@ -340,6 +351,25 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return kvGet<any>(wrappedKey(year));
   }, []);
 
+  const loadPeriodAnalytics = useCallback(async (period: 'week' | 'month' | 'year', key?: string) => {
+    if (onlineRef.current) {
+      try {
+        const data = await getPeriodAnalytics(period, key || undefined);
+        const keys: string[] = Array.isArray(data?.keys) ? data.keys : [];
+        const resolvedKey: string = data?.key || key || keys[0] || '';
+        kvSet(periodKeysCacheKey(period), keys);
+        if (resolvedKey && data?.snapshot) {
+          kvSet(periodSnapshotCacheKey(period, resolvedKey), data.snapshot);
+        }
+        return { keys, key: resolvedKey, snapshot: data?.snapshot ?? null };
+      } catch { }
+    }
+    const keys = (await kvGet<string[]>(periodKeysCacheKey(period))) || [];
+    const resolvedKey = key || keys[0] || '';
+    const snapshot = resolvedKey ? await kvGet<any>(periodSnapshotCacheKey(period, resolvedKey)) : null;
+    return { keys, key: resolvedKey, snapshot };
+  }, []);
+
   const downloadSongs = useCallback(async (list: Song[]) => {
     let ok = 0;
     let failed = 0;
@@ -374,9 +404,9 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value: DataContextType = {
-    songs, analytics, analyticsLoading, playlists, artists, online, error, imgVersion, downloadProgress,
+    songs, analytics, analyticsLoading, playlists, artists, online, error, imgVersion, downloadProgress, queuedLogs,
     refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists, refreshAll, checkOnline,
-    setSongs, bumpImgVersion, loadPlaylist, loadWrapped, downloadSongs, removeDownloads,
+    setSongs, bumpImgVersion, loadPlaylist, loadWrapped, loadPeriodAnalytics, downloadSongs, removeDownloads,
   };
 
   return (

@@ -10,6 +10,7 @@ import {
 import { SortableContext, useSortable, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import CoverImage from '../components/CoverImage';
+import PlaylistCover from '../components/PlaylistCover';
 import type { PlayingIndicatorState } from '../components/PlayingOverlay';
 import SelectionBar, { type SelectionAction } from '../components/SelectionBar';
 import Sheet, { SheetItem, SheetDivider } from '../components/Sheet';
@@ -266,6 +267,19 @@ export default function PlaylistScreen({ id }: { id: string }) {
   };
 
   const totalDuration = plSongs.reduce((acc, s) => acc + (s.duration || 0), 0);
+  const uniqueCovers = useMemo(() => {
+    const seen = new Set<string>();
+    const out: { coverUrl: string; songId: string }[] = [];
+    for (const s of plSongs) {
+      if (!s.cover_url) continue;
+      const key = s.cover_path || s.cover_url;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ coverUrl: s.cover_url, songId: s.id });
+      if (out.length === 4) break;
+    }
+    return out;
+  }, [plSongs]);
   const availableSongs = useMemo(() => {
     const inPlaylist = new Set(playlistSongIdList);
     const q = addSearch.toLowerCase();
@@ -299,7 +313,12 @@ export default function PlaylistScreen({ id }: { id: string }) {
           {backBtn}
           <div className="pl-hero">
             <div className="pl-cover-wrap">
-              <CoverImage coverUrl={plSongs[0]?.cover_url} songId={plSongs[0]?.id} size={200} imgVersion={imgVersion} />
+              <PlaylistCover
+                covers={uniqueCovers}
+                fallbackCoverUrl={plSongs[0]?.cover_url}
+                size={200}
+                imgVersion={imgVersion}
+              />
             </div>
             {!isWrapped && editingName ? (
               <input className="pl-name-input" value={nameValue} autoFocus
@@ -314,20 +333,20 @@ export default function PlaylistScreen({ id }: { id: string }) {
         </div>
 
         <div className="controls-row">
-          <div className="controls-left">
+          <div className="controls-left" style={{ gap: 8, flexWrap: 'wrap' }}>
             {!isWrapped && (
               <>
-                <button className="icon-btn" onClick={() => setShowAddSongs(!showAddSongs)} aria-label="Add songs"
-                  style={{ color: Colors.textMuted }}>
-                  <IoAddCircleOutline size={28} />
+                <button className={`pl-action-pill ${showAddSongs ? 'active' : ''}`} onClick={() => setShowAddSongs(!showAddSongs)}>
+                  <IoAdd size={18} />
+                  <span>Add</span>
                 </button>
-                <button className="icon-btn" onClick={() => setEditMode(!editMode)} aria-label="Reorder"
-                  style={{ color: editMode ? Colors.accent : Colors.textMuted }}>
-                  {editMode ? <IoCheckmarkCircle size={24} /> : <IoPencilOutline size={24} />}
+                <button className={`pl-action-pill ${editMode ? 'active' : ''}`} onClick={() => setEditMode(!editMode)}>
+                  {editMode ? <IoCheckmarkCircle size={16} /> : <IoPencilOutline size={16} />}
+                  <span>{editMode ? 'Done' : 'Edit'}</span>
                 </button>
-                <button className="icon-btn" onClick={handleDelete} aria-label="Delete playlist"
-                  style={{ color: Colors.textMuted }}>
-                  <IoTrashOutline size={24} />
+                <button className="pl-action-pill danger" onClick={handleDelete}>
+                  <IoTrashOutline size={16} />
+                  <span>Delete</span>
                 </button>
               </>
             )}

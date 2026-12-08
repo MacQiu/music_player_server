@@ -171,12 +171,18 @@ def _save_cover_bytes(data: bytes, ext: str) -> str | None:
     ext = ext.lower()
     if ext not in ALLOWED_IMAGE_EXTENSIONS:
         return None
+    if ext == ".jpeg":
+        ext = ".jpg"
     digest = hashlib.sha256(data).hexdigest()
+    # Reuse any existing file with the same content hash regardless of extension
+    for existing_ext in (ext, ".jpg", ".jpeg", ".png", ".webp", ".gif"):
+        candidate = os.path.join(COVERS_DIR, f"{digest}{existing_ext}")
+        if os.path.isfile(candidate):
+            return os.path.relpath(candidate, BASE_DIR).replace("\\", "/")
     fname = f"{digest}{ext}"
     abs_path = os.path.join(COVERS_DIR, fname)
-    if not os.path.isfile(abs_path):
-        with open(abs_path, "wb") as out:
-            out.write(data)
+    with open(abs_path, "wb") as out:
+        out.write(data)
     return os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
 
 
@@ -855,7 +861,7 @@ def create_app() -> Flask:
     @app.post("/songs/<song_id>/cover")
     def upload_cover(song_id: str):
         with db.get_conn() as conn:
-            row = conn.execute("SELECT id FROM songs WHERE id = ?", (song_id,)).fetchone()
+            row = conn.execute("SELECT id, cover_path FROM songs WHERE id = ?", (song_id,)).fetchone()
         if not row:
             return jsonify({"error": "song not found"}), 404
         if "cover" not in request.files:
@@ -863,8 +869,21 @@ def create_app() -> Flask:
         cover_path = _save_cover(request.files["cover"], song_id)
         if not cover_path:
             return jsonify({"error": "invalid image file"}), 400
+        old_cover = row["cover_path"]
         with db.get_conn() as conn:
             conn.execute("UPDATE songs SET cover_path = ? WHERE id = ?", (cover_path, song_id))
+            still_used = (
+                conn.execute("SELECT 1 FROM songs WHERE cover_path = ? LIMIT 1", (old_cover,)).fetchone()
+                if old_cover and old_cover != cover_path
+                else True
+            )
+        if old_cover and old_cover != cover_path and not still_used:
+            old_abs = os.path.join(BASE_DIR, old_cover)
+            if os.path.isfile(old_abs):
+                try:
+                    utils.recycle_path(old_abs)
+                except OSError:
+                    pass
         return jsonify({"ok": True, "cover_url": f"/covers/{song_id}"})
 
     @app.delete("/covers/file/<filename>")
@@ -1024,9 +1043,14 @@ def create_app() -> Flask:
         if not img.filename or not _allowed_image(img.filename):
             return jsonify({"error": "invalid image file"}), 400
         ext = os.path.splitext(img.filename)[1].lower()
+        if ext == ".jpeg":
+            ext = ".jpg"
         safe_name = secure_filename(name) or "artist"
         fname = f"{safe_name}{ext}"
         abs_path = os.path.join(ARTISTS_DIR, fname)
+        with db.get_conn() as conn:
+            prev = conn.execute("SELECT image_path FROM artists WHERE name = ?", (name,)).fetchone()
+            old_rel = prev["image_path"] if prev else None
         img.save(abs_path)
         rel_path = os.path.relpath(abs_path, BASE_DIR).replace("\\", "/")
         with db.get_conn() as conn:
@@ -1035,6 +1059,18 @@ def create_app() -> Flask:
                 "ON CONFLICT(name) DO UPDATE SET image_path = excluded.image_path",
                 (name, rel_path),
             )
+            still_used = (
+                conn.execute("SELECT 1 FROM artists WHERE image_path = ? LIMIT 1", (old_rel,)).fetchone()
+                if old_rel and old_rel != rel_path
+                else True
+            )
+        if old_rel and old_rel != rel_path and not still_used:
+            old_abs = os.path.join(BASE_DIR, old_rel)
+            if os.path.isfile(old_abs):
+                try:
+                    utils.recycle_path(old_abs)
+                except OSError:
+                    pass
         return jsonify({"ok": True, "image_url": f"/artist-image/{url_quote(name)}"})
 
     @app.put("/artists/<path:name>/position")
@@ -1093,13 +1129,24 @@ def create_app() -> Flask:
             result = []
             for r in rows:
                 d = dict(r)
-                first = conn.execute(
+                cover_rows = conn.execute(
                     "SELECT s.id, s.cover_path FROM playlist_songs ps "
                     "JOIN songs s ON s.id = ps.song_id "
-                    "WHERE ps.playlist_id = ? ORDER BY ps.position LIMIT 1",
+                    "WHERE ps.playlist_id = ? AND IFNULL(s.cover_path, '') != '' "
+                    "ORDER BY ps.position",
                     (d["id"],),
-                ).fetchone()
-                d["cover_url"] = f"/covers/{first['id']}" if first and first["cover_path"] else None
+                ).fetchall()
+                unique_covers: list[str] = []
+                seen_paths: set[str] = set()
+                for cr in cover_rows:
+                    cp = cr["cover_path"]
+                    if cp not in seen_paths:
+                        seen_paths.add(cp)
+                        unique_covers.append(f"/covers/{cr['id']}")
+                        if len(unique_covers) == 4:
+                            break
+                d["cover_url"] = unique_covers[0] if unique_covers else None
+                d["cover_urls"] = unique_covers
                 d["song_ids"] = songs_by_pl.get(d["id"], [])
                 result.append(d)
         return jsonify(result)
@@ -1377,7 +1424,7 @@ def create_app() -> Flask:
                 JOIN songs s ON s.id = a.song_id
                 WHERE s.artist IS NOT NULL AND s.artist <> ''
                 GROUP BY s.artist
-                ORDER BY play_count DESC
+                ORDER BY total_time DESC, play_count DESC
                 LIMIT 10
                 """
             ).fetchall()
@@ -1470,7 +1517,7 @@ def create_app() -> Flask:
                 WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
                       AND s.artist IS NOT NULL AND s.artist <> ''
                 GROUP BY s.artist
-                ORDER BY play_count DESC
+                ORDER BY total_time DESC, play_count DESC
                 LIMIT 10
                 """,
                 (start_date, end_date),

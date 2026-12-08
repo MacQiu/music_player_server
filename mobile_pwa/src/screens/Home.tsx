@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useCallback } from 'react';
 import CoverImage from '../components/CoverImage';
+import PlaylistCover, { type CoverSlot } from '../components/PlaylistCover';
 import type { PlayingIndicatorState } from '../components/PlayingOverlay';
 import ScrollPage from '../components/ScrollPage';
 import { useData } from '../contexts/DataContext';
@@ -26,6 +27,7 @@ interface CardProps {
   title: string;
   subtitle: string;
   coverUrl?: string | null;
+  coverSlots?: CoverSlot[];
   songId?: string;
   cacheKey?: string;
   placeholder?: React.ReactNode;
@@ -38,12 +40,17 @@ interface CardProps {
 
 const CARD_IMG_SIZE = 150 - 8 * 2;
 
-function Card({ title, subtitle, coverUrl, songId, cacheKey, placeholder = '\u266A', round, onPress, imgVersion, dashed, playingState }: CardProps) {
+function Card({ title, subtitle, coverUrl, coverSlots, songId, cacheKey, placeholder = '\u266A', round, onPress, imgVersion, dashed, playingState }: CardProps) {
   return (
     <div className={`card ${dashed ? 'dashed' : ''}`} onClick={onPress}>
       <div className="card-img" style={round ? { borderRadius: '50%' } : undefined}>
-        <CoverImage coverUrl={coverUrl} songId={songId} cacheKey={cacheKey} size={CARD_IMG_SIZE}
-          round={round} placeholder={placeholder} imgVersion={imgVersion} playingState={playingState} />
+        {coverSlots && coverSlots.length >= 4 && !round ? (
+          <PlaylistCover covers={coverSlots} fallbackCoverUrl={coverUrl} cacheKey={cacheKey}
+            size={CARD_IMG_SIZE} imgVersion={imgVersion} playingState={playingState} placeholder={placeholder} />
+        ) : (
+          <CoverImage coverUrl={coverUrl} songId={songId} cacheKey={cacheKey} size={CARD_IMG_SIZE}
+            round={round} placeholder={placeholder} imgVersion={imgVersion} playingState={playingState} />
+        )}
       </div>
       <div className="card-title ellipsis">{title}</div>
       <div className="card-sub ellipsis">{subtitle}</div>
@@ -69,6 +76,28 @@ export default function HomeScreen() {
   const onRefresh = useCallback(async () => { await refreshAll(); }, [refreshAll]);
 
   const safeSongs = songs || [];
+  const songById = useMemo(() => new Map(safeSongs.map(s => [s.id, s])), [safeSongs]);
+
+  const playlistCoverSlots = useCallback((p: any): CoverSlot[] => {
+    if (Array.isArray(p.song_ids) && p.song_ids.length > 0) {
+      const seen = new Set<string>();
+      const out: CoverSlot[] = [];
+      for (const sid of p.song_ids) {
+        const s = songById.get(sid);
+        if (!s?.cover_url) continue;
+        const key = s.cover_path || s.cover_url;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push({ coverUrl: s.cover_url, songId: s.id });
+        if (out.length === 4) break;
+      }
+      if (out.length > 0) return out;
+    }
+    if (Array.isArray(p.cover_urls) && p.cover_urls.length > 0) {
+      return p.cover_urls.slice(0, 4).map((url: string) => ({ coverUrl: url }));
+    }
+    return [];
+  }, [songById]);
 
   const topTracks = useMemo(() => {
     const top = analytics?.top_songs ?? [];
@@ -167,7 +196,7 @@ export default function HomeScreen() {
           {userPlaylists.slice(0, playlistLimit).map(p => (
             <Card key={p.id} title={p.name}
               subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
-              coverUrl={p.cover_url} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion}
+              coverUrl={p.cover_url} coverSlots={playlistCoverSlots(p)} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion}
               playingState={currentSong && playbackSource?.type === 'playlist' && playbackSource.id === p.id ? activeState : null}
               onPress={() => push({ name: 'playlist', id: p.id })} />
           ))}
@@ -214,7 +243,7 @@ export default function HomeScreen() {
               {wrappedPlaylists.slice(0, wrappedLimit).map(p => (
                 <Card key={p.id} title={p.name}
                   subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
-                  coverUrl={p.cover_url} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion} placeholder={'\uD83C\uDF81'}
+                  coverUrl={p.cover_url} coverSlots={playlistCoverSlots(p)} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion} placeholder={'\uD83C\uDF81'}
                   playingState={currentSong && playbackSource?.type === 'playlist' && playbackSource.id === p.id ? activeState : null}
                   onPress={() => push({ name: 'playlist', id: p.id })} />
               ))}

@@ -3,6 +3,7 @@ import { deleteSong, addSongToPlaylist, uploadCover, reorderLibrary } from '../a
 import SongView, { TableHeader } from '../components/SongView';
 import SongContextMenu from '../components/SongContextMenu';
 import { useAttachAudio } from '../components/useAttachAudio';
+import { useDragAutoScroll } from '../utils/dragAutoScroll';
 
 function sortSongs(list, field, dir) {
   const cmp = (a, b) => {
@@ -32,6 +33,7 @@ export default function DesktopLibrary({
   const [sortDir, setSortDir] = useState('asc');
   const [dragIdx, setDragIdx] = useState(null);
   const [dragOverIdx, setDragOverIdx] = useState(null);
+  useDragAutoScroll(dragIdx !== null);
   const [localSongs, setLocalSongs] = useState(null);
   const displaySongs = localSongs || songs;
 

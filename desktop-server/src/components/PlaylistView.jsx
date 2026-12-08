@@ -3,6 +3,7 @@ import { getPlaylist, removeSongFromPlaylist, addSongToPlaylist, reorderPlaylist
 import SongView, { TableHeader } from './SongView';
 import SongContextMenu from './SongContextMenu';
 import { useAttachAudio } from './useAttachAudio';
+import { useDragAutoScroll } from '../utils/dragAutoScroll';
 
 export default function PlaylistView({
   playlistId, onBack, songs, playlists = [], playSong, addToQueue,
@@ -19,6 +20,7 @@ export default function PlaylistView({
   const [scrolled, setScrolled] = useState(false);
   const [pvDragIdx, setPvDragIdx] = useState(null);
   const [pvDragOverIdx, setPvDragOverIdx] = useState(null);
+  useDragAutoScroll(pvDragIdx !== null);
   const [contextMenu, setContextMenu] = useState(null);
   const containerRef = useRef(null);
   const nameInputRef = useRef(null);
