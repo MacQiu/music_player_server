@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useCallback, type CSSProperties } from 'react';
 import {
-  IoChevronBack, IoAddCircleOutline, IoPencilOutline, IoCheckmarkCircle, IoTrashOutline, IoPlay,
+  IoChevronBack, IoAddCircleOutline, IoPencilOutline, IoCheckmarkCircle, IoCheckmarkCircleOutline, IoTrashOutline, IoPlay,
   IoSearch, IoAdd, IoReorderThree, IoEllipsisHorizontal, IoCheckmark, IoList, IoDownload,
   IoMusicalNotes, IoCreateOutline,
 } from 'react-icons/io5';
@@ -24,6 +24,8 @@ import {
 } from '../api/client';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { usePress } from '../hooks/usePress';
+import { useCachedImage } from '../hooks/useCachedImage';
+import { imageKeyFor } from '../storage/songStorage';
 import { fmtClock, fmtDuration, isPlaybackPlaylist } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { PlaylistDetail, Song } from '../types';
@@ -123,6 +125,9 @@ export default function PlaylistScreen({ id }: { id: string }) {
 
   const isWrapped = !!playlist?.is_wrapped;
   const plSongs: Song[] = playlist?.songs || [];
+  const topCoverSong = plSongs.find(s => s.cover_url) || plSongs[0];
+  const topCoverKey = imageKeyFor(topCoverSong?.cover_url, topCoverSong?.id);
+  const [heroBgUri] = useCachedImage(topCoverKey, topCoverSong?.cover_url, imgVersion, true);
   const otherPlaylists = useMemo(
     () => playlists.filter(p => p.id !== id && !isPlaybackPlaylist(p.name)),
     [playlists, id],
@@ -310,6 +315,12 @@ export default function PlaylistScreen({ id }: { id: string }) {
     <>
       <div className="modal-body">
         <div className="pl-hero-gradient">
+          {heroBgUri && (
+            <>
+              <div className="pl-hero-bg" style={{ backgroundImage: `url(${heroBgUri})` }} />
+              <div className="pl-hero-scrim" />
+            </>
+          )}
           {backBtn}
           <div className="pl-hero">
             <div className="pl-cover-wrap">
@@ -333,7 +344,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
         </div>
 
         <div className="controls-row">
-          <div className="controls-left" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <div className="controls-left">
             {!isWrapped && (
               <>
                 <button className={`pl-action-pill ${showAddSongs ? 'active' : ''}`} onClick={() => setShowAddSongs(!showAddSongs)}>
@@ -343,6 +354,26 @@ export default function PlaylistScreen({ id }: { id: string }) {
                 <button className={`pl-action-pill ${editMode ? 'active' : ''}`} onClick={() => setEditMode(!editMode)}>
                   {editMode ? <IoCheckmarkCircle size={16} /> : <IoPencilOutline size={16} />}
                   <span>{editMode ? 'Done' : 'Edit'}</span>
+                </button>
+                <button className={`pl-action-pill ${editingName ? 'active' : ''}`} onClick={() => {
+                  if (requireOnline()) setEditingName(true);
+                }}>
+                  <IoCreateOutline size={16} />
+                  <span>Name</span>
+                </button>
+                <button
+                  className={`pl-action-pill ${multiSelect.selectionMode ? 'active' : ''}`}
+                  onClick={() => {
+                    if (multiSelect.selectionMode) {
+                      multiSelect.exitSelectionMode();
+                    } else {
+                      setEditMode(false);
+                      multiSelect.enterSelectionMode();
+                    }
+                  }}
+                >
+                  <IoCheckmarkCircleOutline size={16} />
+                  <span>Select</span>
                 </button>
                 <button className="pl-action-pill danger" onClick={handleDelete}>
                   <IoTrashOutline size={16} />

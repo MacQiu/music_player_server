@@ -317,7 +317,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         if (wasOnline) {
           await refreshAll();
         }
-        refreshAnalytics(true);
+        refreshAnalytics(false);
       }
     };
     window.addEventListener('online', checkOnline as any);

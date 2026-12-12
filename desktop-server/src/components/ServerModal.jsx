@@ -34,7 +34,7 @@ export default function ServerModal({ onClose, online, devMode = false, onRefres
     setTransferStatus({ ok: true, msg: 'Preparing library export...' });
     try {
       await exportLibrary();
-      setTransferStatus({ ok: true, msg: 'Library export download started' });
+      setTransferStatus({ ok: true, msg: 'Library export finished (spectrum-library.zip downloaded).' });
     } catch (err) {
       setTransferStatus({ ok: false, msg: err.message });
     }
@@ -44,7 +44,7 @@ export default function ServerModal({ onClose, online, devMode = false, onRefres
     setTransferStatus({ ok: true, msg: 'Preparing full data export...' });
     try {
       await exportData();
-      setTransferStatus({ ok: true, msg: 'Data export download started' });
+      setTransferStatus({ ok: true, msg: 'Data export finished (spectrum-data.zip downloaded).' });
     } catch (err) {
       setTransferStatus({ ok: false, msg: err.message });
     }
@@ -60,8 +60,11 @@ export default function ServerModal({ onClose, online, devMode = false, onRefres
       await importLibrary(file);
       setTransferStatus({ ok: true, msg: 'Library imported. Refreshing...' });
       const data = await getSongs();
-      onRefreshSongs(data);
-      onRefreshAnalytics();
+      await Promise.all([
+        Promise.resolve(onRefreshSongs?.(data)),
+        Promise.resolve(onRefreshAnalytics?.()),
+      ]);
+      setTransferStatus({ ok: true, msg: `Import finished (${Array.isArray(data) ? data.length : 0} songs loaded).` });
     } catch (err) {
       setTransferStatus({ ok: false, msg: err.message });
     }

@@ -117,6 +117,7 @@ export default function DesktopHome({
           {userPlaylists.slice(0, playlistLimit).map((p) => (
             <GridCard key={p.id}
               imgSrc={p.cover_url ? `/api${p.cover_url}${iv}` : null}
+              imgSrcs={(p.cover_urls || []).map(u => `/api${u}${iv}`)}
               title={p.name}
               subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
               onClick={() => onOpenPlaylist(p.id)}
@@ -179,6 +180,7 @@ export default function DesktopHome({
             {wrappedPlaylists.slice(0, wrappedLimit).map((p) => (
               <GridCard key={p.id}
                 imgSrc={p.cover_url ? `/api${p.cover_url}${iv}` : null}
+                imgSrcs={(p.cover_urls || []).map(u => `/api${u}${iv}`)}
                 title={p.name}
                 subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
                 onClick={() => onOpenPlaylist(p.id)}

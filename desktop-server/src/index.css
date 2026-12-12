@@ -946,6 +946,19 @@ section { margin-bottom: 1.5rem; }
   align-items: flex-end;
   gap: 1.5rem;
 }
+.cover-collage {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+  width: 100%;
+  height: 100%;
+}
+.cover-collage img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 .pv__cover {
   width: 220px;
   height: 220px;
