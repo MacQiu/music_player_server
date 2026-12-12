@@ -1,10 +1,17 @@
-export default function GridCard({ imgSrc, title, subtitle, round, onClick, onPlay, placeholder = '♪', dashed }) {
+export default function GridCard({ imgSrc, imgSrcs, title, subtitle, round, onClick, onPlay, placeholder = '♪', dashed }) {
+  const collage = !round && Array.isArray(imgSrcs) && imgSrcs.length >= 4 ? imgSrcs.slice(0, 4) : null;
   return (
     <div className={`gc ${round ? 'gc--round' : ''} ${dashed ? 'gc--dashed' : ''}`} onClick={onClick}>
       <div className={`gc__img-wrap ${round ? 'gc__img-wrap--round' : ''}`}>
-        {imgSrc
-          ? <img className="gc__img" src={imgSrc} alt="" />
-          : <div className="gc__img-blank">{placeholder}</div>}
+        {collage ? (
+          <div className="cover-collage">
+            {collage.map((src, i) => <img key={`${src}-${i}`} src={src} alt="" />)}
+          </div>
+        ) : imgSrc ? (
+          <img className="gc__img" src={imgSrc} alt="" />
+        ) : (
+          <div className="gc__img-blank">{placeholder}</div>
+        )}
         {onPlay && (
           <button className="gc__play" onClick={(e) => { e.stopPropagation(); onPlay(); }} title="Play">
             <svg viewBox="0 0 24 24" width="22" height="22" fill="#000"><path d="M8 5v14l11-7z"/></svg>

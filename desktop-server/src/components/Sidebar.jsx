@@ -25,10 +25,10 @@ export default function Sidebar({
   const libraryItems = useMemo(() => {
     const items = [];
     if (!filter || filter === 'playlists') {
-      userPlaylists.forEach(p => items.push({ type: 'playlist', id: p.id, name: p.name, count: p.song_count, coverUrl: p.cover_url }));
+      userPlaylists.forEach(p => items.push({ type: 'playlist', id: p.id, name: p.name, count: p.song_count, coverUrl: p.cover_url, coverUrls: p.cover_urls || [] }));
     }
     if (!filter || filter === 'wrapped') {
-      wrappedPlaylists.forEach(p => items.push({ type: 'wrapped', id: p.id, name: p.name, count: p.song_count, coverUrl: p.cover_url }));
+      wrappedPlaylists.forEach(p => items.push({ type: 'wrapped', id: p.id, name: p.name, count: p.song_count, coverUrl: p.cover_url, coverUrls: p.cover_urls || [] }));
     }
     if (!filter || filter === 'artists') {
       (artists || []).forEach(a => items.push({ type: 'artist', name: a.name, count: a.song_count, imageUrl: a.image_url }));
@@ -63,12 +63,23 @@ export default function Sidebar({
             const imgUrl = item.type === 'artist'
               ? (item.imageUrl ? `/api${item.imageUrl}${iv}` : null)
               : (item.coverUrl ? `/api${item.coverUrl}${iv}` : null);
+            const collage = item.type !== 'artist' && Array.isArray(item.coverUrls) && item.coverUrls.length >= 4
+              ? item.coverUrls.slice(0, 4).map(u => `/api${u}${iv}`)
+              : null;
             return (
               <button key={`${item.type}-${item.id || item.name}-${i}`}
                 className="sidebar__collapsed-card"
                 onClick={() => handleItemClick(item)} title={item.name}>
                 <div className={`sidebar__collapsed-thumb ${item.type === 'artist' ? 'sidebar__collapsed-thumb--round' : ''}`}>
-                  {imgUrl ? <img src={imgUrl} alt="" /> : <span>{item.type === 'artist' ? '🎤' : '♪'}</span>}
+                  {collage ? (
+                    <div className="cover-collage">
+                      {collage.map((src, idx) => <img key={`${src}-${idx}`} src={src} alt="" />)}
+                    </div>
+                  ) : imgUrl ? (
+                    <img src={imgUrl} alt="" />
+                  ) : (
+                    <span>{item.type === 'artist' ? '🎤' : '♪'}</span>
+                  )}
                 </div>
               </button>
             );
@@ -123,6 +134,9 @@ export default function Sidebar({
           const imgUrl = item.type === 'artist'
             ? (item.imageUrl ? `/api${item.imageUrl}${iv}` : null)
             : (item.coverUrl ? `/api${item.coverUrl}${iv}` : null);
+          const collage = item.type !== 'artist' && Array.isArray(item.coverUrls) && item.coverUrls.length >= 4
+            ? item.coverUrls.slice(0, 4).map(u => `/api${u}${iv}`)
+            : null;
           const isCurrentContext = item.type === 'artist'
             ? currentSong?.artist === item.name
             : false;
@@ -132,7 +146,15 @@ export default function Sidebar({
               className={`sidebar__lib-card ${isCurrentContext ? 'sidebar__lib-card--playing' : ''}`}
               onClick={() => handleItemClick(item)}>
               <div className={`sidebar__lib-thumb ${item.type === 'artist' ? 'sidebar__lib-thumb--round' : ''}`}>
-                {imgUrl ? <img src={imgUrl} alt="" /> : <span>{item.type === 'artist' ? '🎤' : '♪'}</span>}
+                {collage ? (
+                  <div className="cover-collage">
+                    {collage.map((src, idx) => <img key={`${src}-${idx}`} src={src} alt="" />)}
+                  </div>
+                ) : imgUrl ? (
+                  <img src={imgUrl} alt="" />
+                ) : (
+                  <span>{item.type === 'artist' ? '🎤' : '♪'}</span>
+                )}
               </div>
               <div className="sidebar__lib-info">
                 <div className="sidebar__lib-name">{item.name}</div>

@@ -122,7 +122,7 @@ function ModalLayer({ entry, index, tabHidden = false }: { entry: StackEntry; in
       // Only allow swipe-down if the gesture begins on the header or while scrolled to the very top.
       startedOnHeader = !!target.closest('.modal-header');
       canSwipeDown = startedOnHeader || atTop();
-      inHorizScroll = !!target.closest('.album-row, .set-tabs') && startX >= 36;
+      inHorizScroll = !!target.closest('.album-row, .set-tabs, .controls-left') && startX >= 36;
       tracking = true;
       axis = null;
       pulled = 0;

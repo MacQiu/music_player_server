@@ -213,7 +213,26 @@ export default function PlaylistView({
         </button>
         <div className="pv__hero-inner">
           <div className="pv__cover">
-            {coverUrl ? <img src={coverUrl} alt="" /> : <div className="pv__cover-blank">♪</div>}
+            {(() => {
+              const seen = new Set();
+              const unique = [];
+              for (const s of (playlist?.songs || [])) {
+                if (!s.cover_url) continue;
+                const key = s.cover_path || s.cover_url;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                unique.push(`/api${s.cover_url}${iv}`);
+                if (unique.length === 4) break;
+              }
+              if (unique.length >= 4) {
+                return (
+                  <div className="cover-collage">
+                    {unique.map((src, idx) => <img key={`${src}-${idx}`} src={src} alt="" />)}
+                  </div>
+                );
+              }
+              return coverUrl ? <img src={coverUrl} alt="" /> : <div className="pv__cover-blank">♪</div>;
+            })()}
           </div>
           <div className="pv__meta">
             <span className="pv__type">{isWrapped ? 'Wrapped' : 'Playlist'}</span>
