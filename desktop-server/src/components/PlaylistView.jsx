@@ -4,6 +4,7 @@ import SongView, { TableHeader } from './SongView';
 import SongContextMenu from './SongContextMenu';
 import { useAttachAudio } from './useAttachAudio';
 import { useDragAutoScroll } from '../utils/dragAutoScroll';
+import WrappedCover, { extractWrappedYear, getWrappedPalette } from './WrappedCover';
 
 export default function PlaylistView({
   playlistId, onBack, songs, playlists = [], playSong, addToQueue,
@@ -208,13 +209,24 @@ export default function PlaylistView({
         </div>
       )}
 
-      <div className="pv__hero" style={coverUrl ? { backgroundImage: `linear-gradient(transparent 0, rgba(18,18,18,.6) 100%), url(${coverUrl})` } : {}}>
+      <div
+        className="pv__hero"
+        style={
+          isWrapped
+            ? { backgroundImage: `linear-gradient(transparent 0, rgba(18,18,18,.82) 100%), ${getWrappedPalette(extractWrappedYear(playlist?.name)).bg}` }
+            : coverUrl
+              ? { backgroundImage: `linear-gradient(transparent 0, rgba(18,18,18,.6) 100%), url(${coverUrl})` }
+              : {}
+        }
+      >
         <button className="pv__back pv__back--hero" onClick={onBack}>
           <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor"><path d="M15.41 16.59L10.83 12l4.58-4.59L14 6l-6 6 6 6z"/></svg>
         </button>
         <div className="pv__hero-inner">
           <div className="pv__cover">
-            {(() => {
+            {isWrapped ? (
+              <WrappedCover name={playlist?.name} />
+            ) : (() => {
               const seen = new Set();
               const unique = [];
               for (const s of (playlist?.songs || [])) {

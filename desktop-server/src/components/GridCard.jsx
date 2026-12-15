@@ -1,9 +1,11 @@
-export default function GridCard({ imgSrc, imgSrcs, title, subtitle, round, onClick, onPlay, placeholder = '♪', dashed }) {
-  const collage = !round && Array.isArray(imgSrcs) && imgSrcs.length >= 4 ? imgSrcs.slice(0, 4) : null;
+export default function GridCard({ imgSrc, imgSrcs, customCover, title, subtitle, round, onClick, onPlay, placeholder = '♪', dashed }) {
+  const collage = !customCover && !round && Array.isArray(imgSrcs) && imgSrcs.length >= 4 ? imgSrcs.slice(0, 4) : null;
   return (
     <div className={`gc ${round ? 'gc--round' : ''} ${dashed ? 'gc--dashed' : ''}`} onClick={onClick}>
       <div className={`gc__img-wrap ${round ? 'gc__img-wrap--round' : ''}`}>
-        {collage ? (
+        {customCover ? (
+          customCover
+        ) : collage ? (
           <div className="cover-collage">
             {collage.map((src, i) => <img key={`${src}-${i}`} src={src} alt="" />)}
           </div>

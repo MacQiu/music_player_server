@@ -1,6 +1,7 @@
 import { useMemo, useState, useRef } from 'react';
 import { createPlaylist, uploadArtistImage } from '../api/client';
 import GridCard, { HorizontalCard, SectionHeader } from '../components/GridCard';
+import WrappedCover from '../components/WrappedCover';
 
 export default function DesktopHome({
   songs, analytics, playlists, artists,
@@ -179,8 +180,7 @@ export default function DesktopHome({
           <div className="home-page__grid">
             {wrappedPlaylists.slice(0, wrappedLimit).map((p) => (
               <GridCard key={p.id}
-                imgSrc={p.cover_url ? `/api${p.cover_url}${iv}` : null}
-                imgSrcs={(p.cover_urls || []).map(u => `/api${u}${iv}`)}
+                customCover={<WrappedCover name={p.name} />}
                 title={p.name}
                 subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
                 onClick={() => onOpenPlaylist(p.id)}

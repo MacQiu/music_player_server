@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import WrappedCover from './WrappedCover';
 import { createPlaylist } from '../api/client';
 
 const isPlaybackPlaylist = (name) => /^Your \d{4} Playback$/.test(name);
@@ -71,7 +72,9 @@ export default function Sidebar({
                 className="sidebar__collapsed-card"
                 onClick={() => handleItemClick(item)} title={item.name}>
                 <div className={`sidebar__collapsed-thumb ${item.type === 'artist' ? 'sidebar__collapsed-thumb--round' : ''}`}>
-                  {collage ? (
+                  {item.type === 'wrapped' ? (
+                    <WrappedCover name={item.name} compact />
+                  ) : collage ? (
                     <div className="cover-collage">
                       {collage.map((src, idx) => <img key={`${src}-${idx}`} src={src} alt="" />)}
                     </div>
@@ -146,7 +149,9 @@ export default function Sidebar({
               className={`sidebar__lib-card ${isCurrentContext ? 'sidebar__lib-card--playing' : ''}`}
               onClick={() => handleItemClick(item)}>
               <div className={`sidebar__lib-thumb ${item.type === 'artist' ? 'sidebar__lib-thumb--round' : ''}`}>
-                {collage ? (
+                {item.type === 'wrapped' ? (
+                  <WrappedCover name={item.name} compact />
+                ) : collage ? (
                   <div className="cover-collage">
                     {collage.map((src, idx) => <img key={`${src}-${idx}`} src={src} alt="" />)}
                   </div>
