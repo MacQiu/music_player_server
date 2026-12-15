@@ -11,6 +11,7 @@ import { SortableContext, useSortable, verticalListSortingStrategy, arrayMove } 
 import { CSS } from '@dnd-kit/utilities';
 import CoverImage from '../components/CoverImage';
 import PlaylistCover from '../components/PlaylistCover';
+import { extractWrappedYear, getWrappedPalette } from '../components/WrappedCover';
 import type { PlayingIndicatorState } from '../components/PlayingOverlay';
 import SelectionBar, { type SelectionAction } from '../components/SelectionBar';
 import Sheet, { SheetItem, SheetDivider } from '../components/Sheet';
@@ -315,7 +316,12 @@ export default function PlaylistScreen({ id }: { id: string }) {
     <>
       <div className="modal-body">
         <div className="pl-hero-gradient">
-          {heroBgUri && (
+          {isWrapped ? (
+            <>
+              <div className="pl-hero-bg" style={{ backgroundImage: getWrappedPalette(extractWrappedYear(playlist.name)).bg }} />
+              <div className="pl-hero-scrim" />
+            </>
+          ) : heroBgUri && (
             <>
               <div className="pl-hero-bg" style={{ backgroundImage: `url(${heroBgUri})` }} />
               <div className="pl-hero-scrim" />
@@ -329,6 +335,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
                 fallbackCoverUrl={plSongs[0]?.cover_url}
                 size={200}
                 imgVersion={imgVersion}
+                playlistName={playlist.name}
               />
             </div>
             {!isWrapped && editingName ? (

@@ -1,6 +1,7 @@
 import React from 'react';
 import CoverImage from './CoverImage';
 import PlayingOverlay, { type PlayingIndicatorState } from './PlayingOverlay';
+import WrappedCover, { extractWrappedYear } from './WrappedCover';
 
 export interface CoverSlot {
   coverUrl?: string | null;
@@ -15,11 +16,12 @@ interface Props {
   imgVersion?: number;
   playingState?: PlayingIndicatorState;
   placeholder?: React.ReactNode;
+  playlistName?: string;
 }
 
 /**
- * Spotify-style playlist cover: renders a 2x2 grid when 4 unique song covers
- * are available, otherwise falls back to a single CoverImage.
+ * Spotify-style playlist cover: renders a custom year cover for Wrapped playlists,
+ * a 2x2 grid when 4 unique song covers are available, otherwise a single CoverImage.
  */
 export default function PlaylistCover({
   covers = [],
@@ -29,7 +31,12 @@ export default function PlaylistCover({
   imgVersion = 0,
   playingState,
   placeholder = '\u266A',
+  playlistName,
 }: Props) {
+  const wrappedYear = extractWrappedYear(playlistName);
+  if (wrappedYear) {
+    return <WrappedCover year={wrappedYear} size={size} playingState={playingState} />;
+  }
   const valid = covers.filter(c => c.coverUrl);
   if (valid.length >= 4) {
     const half = size / 2;

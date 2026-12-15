@@ -1,6 +1,7 @@
 import React, { useMemo, useState, useCallback } from 'react';
 import CoverImage from '../components/CoverImage';
 import PlaylistCover, { type CoverSlot } from '../components/PlaylistCover';
+import WrappedCover from '../components/WrappedCover';
 import type { PlayingIndicatorState } from '../components/PlayingOverlay';
 import ScrollPage from '../components/ScrollPage';
 import { useData } from '../contexts/DataContext';
@@ -36,15 +37,18 @@ interface CardProps {
   imgVersion?: number;
   dashed?: boolean;
   playingState?: PlayingIndicatorState;
+  wrappedName?: string;
 }
 
 const CARD_IMG_SIZE = 150 - 8 * 2;
 
-function Card({ title, subtitle, coverUrl, coverSlots, songId, cacheKey, placeholder = '\u266A', round, onPress, imgVersion, dashed, playingState }: CardProps) {
+function Card({ title, subtitle, coverUrl, coverSlots, songId, cacheKey, placeholder = '\u266A', round, onPress, imgVersion, dashed, playingState, wrappedName }: CardProps) {
   return (
     <div className={`card ${dashed ? 'dashed' : ''}`} onClick={onPress}>
       <div className="card-img" style={round ? { borderRadius: '50%' } : undefined}>
-        {coverSlots && coverSlots.length >= 4 && !round ? (
+        {wrappedName ? (
+          <WrappedCover name={wrappedName} size={CARD_IMG_SIZE} playingState={playingState} />
+        ) : coverSlots && coverSlots.length >= 4 && !round ? (
           <PlaylistCover covers={coverSlots} fallbackCoverUrl={coverUrl} cacheKey={cacheKey}
             size={CARD_IMG_SIZE} imgVersion={imgVersion} playingState={playingState} placeholder={placeholder} />
         ) : (
@@ -243,7 +247,7 @@ export default function HomeScreen() {
               {wrappedPlaylists.slice(0, wrappedLimit).map(p => (
                 <Card key={p.id} title={p.name}
                   subtitle={`${p.song_count} song${p.song_count !== 1 ? 's' : ''}`}
-                  coverUrl={p.cover_url} coverSlots={playlistCoverSlots(p)} cacheKey={`playlist_${p.id}`} imgVersion={imgVersion} placeholder={'\uD83C\uDF81'}
+                  wrappedName={p.name}
                   playingState={currentSong && playbackSource?.type === 'playlist' && playbackSource.id === p.id ? activeState : null}
                   onPress={() => push({ name: 'playlist', id: p.id })} />
               ))}

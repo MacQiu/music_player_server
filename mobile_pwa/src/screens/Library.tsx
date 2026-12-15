@@ -4,6 +4,7 @@ import SongRow from '../components/SongRow';
 import SelectionBar, { type SelectionAction } from '../components/SelectionBar';
 import CoverImage from '../components/CoverImage';
 import PlaylistCover, { type CoverSlot } from '../components/PlaylistCover';
+import WrappedCover, { extractWrappedYear } from '../components/WrappedCover';
 import ScrollPage from '../components/ScrollPage';
 import Sheet, { SheetItem, SheetDivider } from '../components/Sheet';
 import { useData } from '../contexts/DataContext';
@@ -276,9 +277,12 @@ export default function LibraryScreen() {
               playbackSource.id === item.playlistId
                 ? activeState
                 : null;
+            const wrappedYear = isPl ? extractWrappedYear(item.name) : null;
             return (
               <div key={item.id} className="lib-item" onClick={() => handleItemPress(item)}>
-                {isPl && plSlots.length >= 4 ? (
+                {wrappedYear ? (
+                  <WrappedCover year={wrappedYear} size={48} playingState={plPlaying} />
+                ) : isPl && plSlots.length >= 4 ? (
                   <PlaylistCover
                     covers={plSlots}
                     fallbackCoverUrl={item.coverUrl}
