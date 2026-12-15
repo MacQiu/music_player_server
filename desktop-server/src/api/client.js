@@ -171,20 +171,24 @@ export async function updatePlaylist(playlistId, name) {
   return request('PUT', `/playlists/${playlistId}`, { body: { name } });
 }
 
-export async function deletePlaylist(playlistId) {
-  return request('DELETE', `/playlists/${playlistId}`);
+export async function deletePlaylist(playlistId, devMode = false) {
+  return request('DELETE', `/playlists/${playlistId}${devMode ? '?dev=1' : ''}`);
 }
 
-export async function addSongToPlaylist(playlistId, songId) {
-  return request('POST', `/playlists/${playlistId}/songs`, { body: { song_id: songId } });
+export async function addSongToPlaylist(playlistId, songId, devMode = false) {
+  return request('POST', `/playlists/${playlistId}/songs`, {
+    body: devMode ? { song_id: songId, dev_mode: true } : { song_id: songId },
+  });
 }
 
-export async function removeSongFromPlaylist(playlistId, songId) {
-  return request('DELETE', `/playlists/${playlistId}/songs/${songId}`);
+export async function removeSongFromPlaylist(playlistId, songId, devMode = false) {
+  return request('DELETE', `/playlists/${playlistId}/songs/${songId}${devMode ? '?dev=1' : ''}`);
 }
 
-export async function reorderPlaylistSongs(playlistId, songIds) {
-  return request('PUT', `/playlists/${playlistId}/songs`, { body: { song_ids: songIds } });
+export async function reorderPlaylistSongs(playlistId, songIds, devMode = false) {
+  return request('PUT', `/playlists/${playlistId}/songs`, {
+    body: devMode ? { song_ids: songIds, dev_mode: true } : { song_ids: songIds },
+  });
 }
 
 // ---- Play logs ----

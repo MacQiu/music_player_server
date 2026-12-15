@@ -4,6 +4,7 @@ import {
   getWrappedAnalytics, generateTestPlaylogs, createWrappedPlaylist,
   deleteTestPlaylogs, createEmptyPlaybackPlaylist,
 } from '../api/client';
+import { useDragAutoScroll } from '../utils/dragAutoScroll';
 
 export default function DesktopDevTools({ songs, onRefreshAnalytics, onRefreshPlaylists }) {
   const currentYear = new Date().getFullYear();
@@ -19,6 +20,9 @@ export default function DesktopDevTools({ songs, onRefreshAnalytics, onRefreshPl
   const [pbSelected, setPbSelected] = useState([]);
   const [pbCreating, setPbCreating] = useState(false);
   const [pbMsg, setPbMsg] = useState('');
+  const [pbDragIdx, setPbDragIdx] = useState(null);
+  const [pbDragOverIdx, setPbDragOverIdx] = useState(null);
+  useDragAutoScroll(pbDragIdx !== null);
 
   const years = [];
   for (let y = currentYear; y >= currentYear - 10; y--) years.push(y);
@@ -113,6 +117,38 @@ export default function DesktopDevTools({ songs, onRefreshAnalytics, onRefreshPl
     });
   };
 
+  const handlePbDragStart = (e, idx) => {
+    setPbDragIdx(idx);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', String(idx));
+  };
+
+  const handlePbDragOver = (e, idx) => {
+    if (pbDragIdx === null) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setPbDragOverIdx(idx);
+  };
+
+  const handlePbDrop = (e, toIdx) => {
+    e.preventDefault();
+    const fromIdx = pbDragIdx;
+    setPbDragIdx(null);
+    setPbDragOverIdx(null);
+    if (fromIdx === null || fromIdx === toIdx) return;
+    setPbSelected(prev => {
+      const next = [...prev];
+      const [item] = next.splice(fromIdx, 1);
+      next.splice(toIdx, 0, item);
+      return next;
+    });
+  };
+
+  const handlePbDragEnd = () => {
+    setPbDragIdx(null);
+    setPbDragOverIdx(null);
+  };
+
   const handlePbCreate = async () => {
     if (pbSelected.length === 0) { setPbMsg('Select at least one song'); return; }
     setPbCreating(true);
@@ -188,36 +224,19 @@ export default function DesktopDevTools({ songs, onRefreshAnalytics, onRefreshPl
           Manually create a "Your YYYY Playback" playlist without needing actual play data.
         </p>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem', marginBottom: '.75rem' }}>
-          <label style={{ fontSize: '.82rem' }}>Year:</label>
-          <select value={pbYear} onChange={e => setPbYear(Number(e.target.value))}
-            style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 'var(--radius-sm)', padding: '.3rem .5rem', fontSize: '.82rem' }}>
-            {years.map(y => <option key={y} value={y}>{y}</option>)}
-          </select>
-        </div>
-
-        {pbSelected.length > 0 && (
-          <div style={{ marginBottom: '.75rem' }}>
-            <h4 style={{ fontSize: '.82rem', marginBottom: '.4rem' }}>Selected Songs ({pbSelected.length})</h4>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
-              {pbSelected.map((song, idx) => (
-                <div key={song.id + '-' + idx} className="dev-song-row">
-                  <span className="dev-song-row__pos">{idx + 1}</span>
-                  <div className="dev-song-row__cover">
-                    {song.cover_url ? <img src={`/api${song.cover_url}`} alt="" /> : <span>♪</span>}
-                  </div>
-                  <div className="dev-song-row__info">
-                    <div className="dev-song-row__title">{song.title}</div>
-                    <div className="dev-song-row__artist">{song.artist || 'Unknown'}</div>
-                  </div>
-                  <button className="btn btn--sm btn--ghost" onClick={() => handlePbMoveUp(idx)} disabled={idx === 0} title="Move up">▲</button>
-                  <button className="btn btn--sm btn--ghost" onClick={() => handlePbMoveDown(idx)} disabled={idx === pbSelected.length - 1} title="Move down">▼</button>
-                  <button className="btn btn--sm btn--ghost" onClick={() => handlePbRemove(idx)} title="Remove" style={{ color: '#e74c3c' }}>✕</button>
-                </div>
-              ))}
-            </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '.75rem', flexWrap: 'wrap', marginBottom: '.75rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '.5rem' }}>
+            <label style={{ fontSize: '.82rem' }}>Year:</label>
+            <select value={pbYear} onChange={e => setPbYear(Number(e.target.value))}
+              style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', borderRadius: 'var(--radius-sm)', padding: '.3rem .5rem', fontSize: '.82rem' }}>
+              {years.map(y => <option key={y} value={y}>{y}</option>)}
+            </select>
           </div>
-        )}
+          <button className="btn btn--primary" onClick={handlePbCreate} disabled={pbCreating || pbSelected.length === 0}>
+            {pbCreating ? 'Creating...' : `Create Your ${pbYear} Playback`}
+          </button>
+          {pbMsg && <span style={{ fontSize: '.82rem', color: pbMsg.startsWith('Error') ? '#e74c3c' : '#22c55e' }}>{pbMsg}</span>}
+        </div>
 
         <div className="search-bar" style={{ marginBottom: '.5rem' }}>
           <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
@@ -240,12 +259,49 @@ export default function DesktopDevTools({ songs, onRefreshAnalytics, onRefreshPl
           {availableSongs.length === 0 && <p className="muted" style={{ padding: '.5rem' }}>No songs available</p>}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '.75rem' }}>
-          <button className="btn btn--primary" onClick={handlePbCreate} disabled={pbCreating || pbSelected.length === 0}>
-            {pbCreating ? 'Creating...' : `Create Your ${pbYear} Playback`}
-          </button>
-          {pbMsg && <span style={{ fontSize: '.82rem', color: pbMsg.startsWith('Error') ? '#e74c3c' : '#22c55e' }}>{pbMsg}</span>}
-        </div>
+        {pbSelected.length > 0 && (
+          <div>
+            <h4 style={{ fontSize: '.82rem', marginBottom: '.4rem' }}>Selected Songs ({pbSelected.length})</h4>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              {pbSelected.map((song, idx) => {
+                const isDragging = pbDragIdx === idx;
+                const dragOverPos = pbDragOverIdx === idx && pbDragIdx !== null && pbDragIdx !== idx
+                  ? (pbDragIdx < idx ? 'below' : 'above')
+                  : null;
+                const rowClass = [
+                  'dev-song-row',
+                  'dev-song-row--draggable',
+                  isDragging && 'dev-song-row--dragging',
+                  dragOverPos === 'above' && 'dev-song-row--drag-over-above',
+                  dragOverPos === 'below' && 'dev-song-row--drag-over-below',
+                ].filter(Boolean).join(' ');
+                return (
+                  <div
+                    key={song.id + '-' + idx}
+                    className={rowClass}
+                    draggable
+                    onDragStart={(e) => handlePbDragStart(e, idx)}
+                    onDragOver={(e) => handlePbDragOver(e, idx)}
+                    onDrop={(e) => handlePbDrop(e, idx)}
+                    onDragEnd={handlePbDragEnd}
+                  >
+                    <span className="dev-song-row__pos">{idx + 1}</span>
+                    <div className="dev-song-row__cover">
+                      {song.cover_url ? <img src={`/api${song.cover_url}`} alt="" /> : <span>♪</span>}
+                    </div>
+                    <div className="dev-song-row__info">
+                      <div className="dev-song-row__title">{song.title}</div>
+                      <div className="dev-song-row__artist">{song.artist || 'Unknown'}</div>
+                    </div>
+                    <button className="btn btn--sm btn--ghost" onClick={() => handlePbMoveUp(idx)} disabled={idx === 0} title="Move up">▲</button>
+                    <button className="btn btn--sm btn--ghost" onClick={() => handlePbMoveDown(idx)} disabled={idx === pbSelected.length - 1} title="Move down">▼</button>
+                    <button className="btn btn--sm btn--ghost" onClick={() => handlePbRemove(idx)} title="Remove" style={{ color: '#e74c3c' }}>✕</button>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
     </div>
   );

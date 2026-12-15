@@ -197,7 +197,7 @@ export default function ArtistView({
   };
 
   const handleAddToPlaylist = async (playlistId, songId) => {
-    try { await addSongToPlaylist(playlistId, songId); } catch { /* ignore */ }
+    try { await addSongToPlaylist(playlistId, songId, devMode); } catch { /* ignore */ }
     setContextMenu(null);
   };
 
