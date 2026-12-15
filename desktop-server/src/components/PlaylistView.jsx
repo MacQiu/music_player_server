@@ -28,6 +28,7 @@ export default function PlaylistView({
   const coverSongIdRef = useRef(null);
 
   const isWrapped = playlist?.is_wrapped || false;
+  const canEdit = !isWrapped || devMode;
   const iv = imgVersion ? `?v=${imgVersion}` : '';
 
   const fetchPlaylist = async () => {
@@ -50,13 +51,13 @@ export default function PlaylistView({
   }, []);
 
   const handleRemoveSong = async (songId) => {
-    await removeSongFromPlaylist(playlistId, songId).catch(() => {});
+    await removeSongFromPlaylist(playlistId, songId, isWrapped && devMode).catch(() => {});
     fetchPlaylist();
     refreshPlaylists();
   };
 
   const handleAddSong = async (songId) => {
-    await addSongToPlaylist(playlistId, songId).catch(() => {});
+    await addSongToPlaylist(playlistId, songId, isWrapped && devMode).catch(() => {});
     fetchPlaylist();
     refreshPlaylists();
   };
@@ -67,7 +68,7 @@ export default function PlaylistView({
     const [item] = newSongs.splice(fromIdx, 1);
     newSongs.splice(toIdx, 0, item);
     setPlaylist({ ...playlist, songs: newSongs });
-    await reorderPlaylistSongs(playlistId, newSongs.map(s => s.id)).catch(() => {});
+    await reorderPlaylistSongs(playlistId, newSongs.map(s => s.id), isWrapped && devMode).catch(() => {});
   };
 
   const handleRename = async () => {
@@ -81,7 +82,7 @@ export default function PlaylistView({
 
   const handleDelete = async () => {
     if (!window.confirm(`Delete playlist "${playlist?.name}"?`)) return;
-    await deletePlaylist(playlistId).catch(() => {});
+    await deletePlaylist(playlistId, isWrapped && devMode).catch(() => {});
     refreshPlaylists();
     onBack();
   };
@@ -145,7 +146,7 @@ export default function PlaylistView({
   };
 
   const handleAddToPlaylist = async (targetId, songId) => {
-    try { await addSongToPlaylist(targetId, songId); } catch { /* ignore */ }
+    try { await addSongToPlaylist(targetId, songId, devMode); } catch { /* ignore */ }
     setContextMenu(null);
     if (targetId === playlistId) fetchPlaylist();
     refreshPlaylists?.();
@@ -257,7 +258,7 @@ export default function PlaylistView({
         <button className="pv__play-circle pv__play-circle--large" onClick={handlePlayAll} disabled={!playlist?.songs?.length}>
           <svg viewBox="0 0 24 24" width="24" height="24" fill="#000"><path d="M8 5v14l11-7z"/></svg>
         </button>
-        {!isWrapped && (
+        {canEdit && (
           <>
             <button className="btn btn--ghost" onClick={() => setShowAddSongs(!showAddSongs)}>
               <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>
@@ -270,7 +271,7 @@ export default function PlaylistView({
         )}
       </div>
 
-      {!isWrapped && showAddSongs && (
+      {canEdit && showAddSongs && (
         <div className="pv__add-section">
           <div className="search-bar" style={{ marginBottom: '.5rem' }}>
             <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M15.5 14h-.79l-.28-.27A6.47 6.47 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg>
@@ -314,17 +315,20 @@ export default function PlaylistView({
             showDuration={!isWrapped}
             weights={isWrapped ? [1, 8, 0, 0, 2, 1, 1] : [1, 8, 5, 5, 1, 2, 1]}
             imgVersion={imgVersion}
-            draggable={!isWrapped}
-            onDragStart={!isWrapped ? (e) => handleDragStart(e, idx) : undefined}
-            onDragOver={!isWrapped ? (e) => handlePvDragOver(e, idx) : undefined}
-            onDrop={!isWrapped ? (e) => handleDrop(e, idx) : undefined}
-            onDragEnd={!isWrapped ? handlePvDragEnd : undefined}
+            draggable={canEdit}
+            onDragStart={canEdit ? (e) => handleDragStart(e, idx) : undefined}
+            onDragOver={canEdit ? (e) => handlePvDragOver(e, idx) : undefined}
+            onDrop={canEdit ? (e) => handleDrop(e, idx) : undefined}
+            onDragEnd={canEdit ? handlePvDragEnd : undefined}
             isDragging={pvDragIdx === idx}
             dragOverPosition={pvDragOverIdx === idx && pvDragIdx !== null && pvDragIdx !== idx ? (pvDragIdx < idx ? 'below' : 'above') : undefined}
             actions={
               isWrapped ? (
-                <div className="pv__song-stats">
-                  <span>{song.play_count || 0} plays</span>
+                <div className="sv-actions">
+                  <span className="pv__song-stats">{song.play_count || 0} plays</span>
+                  {devMode && (
+                    <button className="sv-action-btn sv-action-btn--danger" onClick={(e) => { e.stopPropagation(); handleRemoveSong(song.id); }} title="Remove">✕</button>
+                  )}
                 </div>
               ) : (
                 <div className="sv-actions">

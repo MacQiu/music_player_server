@@ -103,7 +103,7 @@ export default function DesktopLibrary({
   const closeContext = () => setContextMenu(null);
 
   const handleAddToPlaylist = async (playlistId, songId) => {
-    try { await addSongToPlaylist(playlistId, songId); } catch { /* ignore */ }
+    try { await addSongToPlaylist(playlistId, songId, devMode); } catch { /* ignore */ }
     closeContext();
   };
 
