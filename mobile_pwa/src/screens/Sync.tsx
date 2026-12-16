@@ -6,11 +6,10 @@ import {
 import ScrollPage from '../components/ScrollPage';
 import { useData } from '../contexts/DataContext';
 import { useNav } from '../navigation/Navigator';
-import { getSongs, getBaseUrl, syncLogs } from '../api/client';
-import { flushAll, getQueueSize } from '../storage/playlogQueue';
-import { notifyLyricsUpdated } from '../storage/lyricsCache';
+import { getSongs, getBaseUrl } from '../api/client';
+import { getQueueSize } from '../storage/playlogQueue';
 import { getStorageEstimate, requestPersistentStorage } from '../storage/db';
-import { getDownloadedBytes, syncDownloadedSongs } from '../storage/songStorage';
+import { getDownloadedBytes } from '../storage/songStorage';
 import { fmtBytes } from '../utils/format';
 import { Colors } from '../constants/theme';
 import type { Song } from '../types';
@@ -18,14 +17,14 @@ import WrappedSyncBanner from '../components/WrappedSyncBanner';
 
 export default function SyncScreen() {
   const {
-    online, songs, setSongs, refreshAnalytics, refreshAll, checkOnline,
+    online, syncing, syncOk, lastSyncedAt, syncNow,
+    songs, setSongs, refreshAnalytics, refreshAll, checkOnline,
     downloadSongs, downloadProgress,
   } = useData();
   const { push } = useNav();
   const [serverOk, setServerOk] = useState<boolean | null>(online || null);
-  const [syncOk, setSyncOk] = useState<boolean | null>(null);
   const [fetchResult, setFetchResult] = useState<{ ok: boolean; songs: Song[] } | null>(null);
-  const [loading, setLoading] = useState({ server: false, sync: false, fetch: false, downloadAll: false });
+  const [loading, setLoading] = useState({ server: false, fetch: false, downloadAll: false });
   const [pendingLogs, setPendingLogs] = useState(0);
   const [storage, setStorage] = useState<{ usage: number; quota: number; persisted: boolean; songsBytes: number } | null>(null);
   const [downloadAllResult, setDownloadAllResult] = useState<string | null>(null);
@@ -39,7 +38,7 @@ export default function SyncScreen() {
     if (est) setStorage({ ...est, songsBytes });
   }, []);
 
-  useEffect(() => { refreshStorage(); }, [refreshStorage, downloadedCount, online]);
+  useEffect(() => { refreshStorage(); }, [refreshStorage, downloadedCount, online, lastSyncedAt]);
   useEffect(() => { setServerOk(online); }, [online]);
 
   const checkServer = async () => {
@@ -49,26 +48,13 @@ export default function SyncScreen() {
   };
 
   const doSync = async () => {
-    setLoading(l => ({ ...l, sync: true }));
-    try {
-      const isUp = await checkOnline();
-      if (!isUp) throw new Error('offline');
-      await flushAll();
-      await syncLogs([]);
-      await refreshAll();
-      const latest = await getSongs().catch(() => songs);
-      if (Array.isArray(latest)) {
-        await syncDownloadedSongs(latest).catch(() => {});
-      }
-      notifyLyricsUpdated();
-      setSyncOk(true);
-      window.dispatchEvent(new Event('spectrum-synced'));
-    } catch {
-      setSyncOk(false);
-    }
+    await syncNow();
     await refreshStorage();
-    setLoading(l => ({ ...l, sync: false }));
   };
+
+  const lastSyncedLabel = lastSyncedAt
+    ? new Date(lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+    : null;
 
   const fetchSongsAction = async () => {
     setLoading(l => ({ ...l, fetch: true }));
@@ -137,12 +123,18 @@ export default function SyncScreen() {
             </div>
           </button>
 
-          <button className="row-card" onClick={doSync} disabled={loading.sync}>
-            <div className="row-icon">{statusIcon(loading.sync, syncOk, <IoSync size={24} color={Colors.textMuted} />)}</div>
+          <button className="row-card" onClick={doSync} disabled={syncing}>
+            <div className="row-icon">{statusIcon(syncing, syncOk, <IoSync size={24} color={Colors.textMuted} />)}</div>
             <div className="row-text">
               <div className="row-title">Sync Status</div>
               <div className="row-sub">
-                {loading.sync ? 'Syncing...' : syncOk === true ? 'Sync Complete' : syncOk === false ? 'Sync Failed' : 'Tap to sync'}
+                {syncing
+                  ? 'Syncing...'
+                  : syncOk === true
+                    ? (lastSyncedLabel ? `Auto-synced \u00B7 ${lastSyncedLabel}` : 'Sync Complete')
+                    : syncOk === false
+                      ? 'Sync Failed \u00B7 Tap to retry'
+                      : 'Auto-syncs when online \u00B7 Tap to sync'}
                 {pendingLogs > 0 ? ` \u00B7 ${pendingLogs} play log${pendingLogs !== 1 ? 's' : ''} waiting` : ''}
               </div>
             </div>

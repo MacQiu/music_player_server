@@ -19,6 +19,9 @@ interface DataState {
   playlists: Playlist[];
   artists: Artist[];
   online: boolean;
+  syncing: boolean;
+  syncOk: boolean | null;
+  lastSyncedAt: number | null;
   error: string | null;
   imgVersion: number;
   downloadProgress: Record<string, number>;
@@ -32,6 +35,7 @@ interface DataActions {
   refreshArtists: () => Promise<void>;
   refreshAll: () => Promise<void>;
   checkOnline: () => Promise<boolean>;
+  syncNow: () => Promise<boolean>;
   setSongs: (songs: Song[]) => void;
   bumpImgVersion: () => void;
   loadPlaylist: (id: string) => Promise<PlaylistDetail | null>;
@@ -71,6 +75,11 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [artists, setArtistsRaw] = useState<Artist[]>([]);
   const [online, setOnline] = useState(false);
   const onlineRef = useRef(false);
+  const [syncing, setSyncing] = useState(false);
+  const [syncOk, setSyncOk] = useState<boolean | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
+  const syncPromiseRef = useRef<Promise<boolean> | null>(null);
+  const lastAutoSyncRef = useRef<number>(0);
   const [error, setError] = useState<string | null>(null);
   const [imgVersion, setImgVersion] = useState(0);
   const [downloadVersion, setDownloadVersion] = useState(0);
@@ -134,7 +143,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
     const historyMap = new Map<string, any>();
     for (const h of base.play_history || []) {
-      historyMap.set(h.day, { ...h });
+      const k = h.date || h.day;
+      if (k) historyMap.set(k, { ...h, date: k });
     }
 
     let extraPlays = 0;
@@ -169,9 +179,12 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
         artistMap.set(artistName, curArtist);
       }
 
-      const day = (log.timestamp || '').slice(0, 10);
+      const dt = log.timestamp ? new Date(log.timestamp) : null;
+      const day = dt && !isNaN(dt.getTime())
+        ? `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`
+        : '';
       if (day) {
-        const curDay = historyMap.get(day) || { day, plays: 0, total_time: 0 };
+        const curDay = historyMap.get(day) || { date: day, plays: 0, total_time: 0 };
         curDay.plays = (curDay.plays || 0) + 1;
         curDay.total_time = (curDay.total_time || 0) + dur;
         historyMap.set(day, curDay);
@@ -184,7 +197,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       total_listening_time: (base.total_listening_time || 0) + extraTime,
       top_songs: [...songMap.values()].sort((a, b) => (b.play_count || 0) - (a.play_count || 0)),
       top_artists: [...artistMap.values()].sort((a, b) => (b.total_time || 0) - (a.total_time || 0)),
-      play_history: [...historyMap.values()].sort((a, b) => String(a.day).localeCompare(String(b.day))),
+      play_history: [...historyMap.values()].sort((a, b) => String(a.date || a.day).localeCompare(String(b.date || b.day))),
     };
   }, [rawAnalytics, queuedLogs, rawSongs]);
 
@@ -270,6 +283,31 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists]);
 
+  const runSync = useCallback(async (): Promise<boolean> => {
+    if (syncPromiseRef.current) return syncPromiseRef.current;
+    const p = (async () => {
+      if (!onlineRef.current) return false;
+      setSyncing(true);
+      try {
+        await flushAll();
+        await syncLogs([]);
+        await refreshAll();
+        lastAutoSyncRef.current = Date.now();
+        setLastSyncedAt(lastAutoSyncRef.current);
+        setSyncOk(true);
+        window.dispatchEvent(new Event('spectrum-synced'));
+        return true;
+      } catch {
+        setSyncOk(false);
+        return false;
+      } finally {
+        setSyncing(false);
+      }
+    })().finally(() => { syncPromiseRef.current = null; });
+    syncPromiseRef.current = p;
+    return p;
+  }, [refreshAll]);
+
   const checkOnline = useCallback(async () => {
     if (!getBaseUrl()) {
       onlineRef.current = false;
@@ -284,13 +322,14 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setServerOnline(true);
       setOnline(true);
 
-      if (justCameOnline) {
-        await flushAll().catch(() => {});
-        syncLogs([]).catch(() => {});
-        await refreshAll();
-        window.dispatchEvent(new Event('spectrum-synced'));
+      const stale = Date.now() - lastAutoSyncRef.current >= 60_000;
+      if (justCameOnline || stale) {
+        await runSync();
       } else {
-        flushAll().catch(() => {});
+        const queued = await getQueuedLogs().catch(() => []);
+        if (queued.length > 0) {
+          await runSync();
+        }
       }
       return true;
     } catch {
@@ -299,7 +338,27 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setOnline(false);
       return false;
     }
-  }, [refreshAll]);
+  }, [runSync]);
+
+  const syncNow = useCallback(async (): Promise<boolean> => {
+    if (!getBaseUrl()) {
+      setSyncOk(false);
+      return false;
+    }
+    try {
+      await ping();
+      onlineRef.current = true;
+      setServerOnline(true);
+      setOnline(true);
+    } catch {
+      onlineRef.current = false;
+      setServerOnline(false);
+      setOnline(false);
+      setSyncOk(false);
+      return false;
+    }
+    return runSync();
+  }, [runSync]);
 
   useEffect(() => {
     checkOnline();
@@ -313,11 +372,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       wasHiddenRef.current = false;
       const wasOnline = onlineRef.current;
       const isUp = await checkOnline();
-      if (isUp && returnedFromBg) {
-        if (wasOnline) {
-          await refreshAll();
-        }
-        refreshAnalytics(false);
+      if (isUp && returnedFromBg && wasOnline) {
+        await runSync();
       }
     };
     window.addEventListener('online', checkOnline as any);
@@ -327,7 +383,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('online', checkOnline as any);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [checkOnline, refreshAnalytics]);
+  }, [checkOnline, runSync]);
 
   const loadPlaylist = useCallback(async (id: string): Promise<PlaylistDetail | null> => {
     if (onlineRef.current) {
@@ -404,8 +460,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const value: DataContextType = {
-    songs, analytics, analyticsLoading, playlists, artists, online, error, imgVersion, downloadProgress, queuedLogs,
-    refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists, refreshAll, checkOnline,
+    songs, analytics, analyticsLoading, playlists, artists, online, syncing, syncOk, lastSyncedAt, error, imgVersion, downloadProgress, queuedLogs,
+    refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists, refreshAll, checkOnline, syncNow,
     setSongs, bumpImgVersion, loadPlaylist, loadWrapped, loadPeriodAnalytics, downloadSongs, removeDownloads,
   };
 

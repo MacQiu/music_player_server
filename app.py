@@ -1187,7 +1187,7 @@ def create_app() -> Flask:
                     "COALESCE(SUM(p.duration), 0) AS total_time "
                     "FROM playlist_songs ps JOIN songs s ON s.id = ps.song_id "
                     "LEFT JOIN playlogs p ON p.song_id = s.id "
-                    "AND DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ? "
+                    "AND DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ? "
                     "WHERE ps.playlist_id = ? "
                     "GROUP BY s.id ORDER BY ps.position",
                     (start_date, end_date, playlist_id),
@@ -1457,11 +1457,11 @@ def create_app() -> Flask:
 
             play_history = conn.execute(
                 """
-                SELECT DATE(timestamp) AS date, COUNT(*) AS plays,
+                SELECT DATE(timestamp, 'localtime') AS date, COUNT(*) AS plays,
                        SUM(duration) AS total_time
                 FROM playlogs
-                WHERE timestamp >= DATE('now', '-30 days')
-                GROUP BY DATE(timestamp)
+                WHERE DATE(timestamp, 'localtime') >= DATE('now', 'localtime', '-30 days')
+                GROUP BY DATE(timestamp, 'localtime')
                 ORDER BY date
                 """
             ).fetchall()
@@ -1510,7 +1510,7 @@ def create_app() -> Flask:
                 SELECT s.id, s.title, s.artist, s.cover_path,
                        COUNT(*) AS play_count, SUM(p.duration) AS total_time
                 FROM playlogs p JOIN songs s ON s.id = p.song_id
-                WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
+                WHERE DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ?
                 GROUP BY s.id
                 ORDER BY play_count DESC
                 LIMIT 10
@@ -1523,7 +1523,7 @@ def create_app() -> Flask:
                 SELECT s.artist,
                        COUNT(*) AS play_count, SUM(p.duration) AS total_time
                 FROM playlogs p JOIN songs s ON s.id = p.song_id
-                WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
+                WHERE DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ?
                       AND s.artist IS NOT NULL AND s.artist <> ''
                 GROUP BY s.artist
                 ORDER BY total_time DESC, play_count DESC
@@ -1537,7 +1537,7 @@ def create_app() -> Flask:
                 SELECT COUNT(*) AS total_plays,
                        COALESCE(SUM(duration), 0) AS total_listening_time
                 FROM playlogs
-                WHERE DATE(timestamp) >= ? AND DATE(timestamp) <= ?
+                WHERE DATE(timestamp, 'localtime') >= ? AND DATE(timestamp, 'localtime') <= ?
                 """,
                 (start_date, end_date),
             ).fetchone()
@@ -1977,8 +1977,8 @@ def create_app() -> Flask:
             year = datetime.now().year
         count = min(int(body.get("count", 200)), 5000)
 
-        start_dt = datetime(year - 1, 12, 1)
-        end_dt = datetime(year, 11, 30, 23, 59, 59)
+        start_dt = datetime(year - 1, 12, 1).astimezone().astimezone(timezone.utc)
+        end_dt = datetime(year, 11, 30, 23, 59, 59).astimezone().astimezone(timezone.utc)
         span_seconds = int((end_dt - start_dt).total_seconds())
 
         with db.get_conn() as conn:
@@ -2016,7 +2016,7 @@ def create_app() -> Flask:
 
         with db.get_conn() as conn:
             result = conn.execute(
-                "DELETE FROM playlogs WHERE DATE(timestamp) >= ? AND DATE(timestamp) <= ?",
+                "DELETE FROM playlogs WHERE DATE(timestamp, 'localtime') >= ? AND DATE(timestamp, 'localtime') <= ?",
                 (start_date, end_date),
             )
             deleted = result.rowcount
