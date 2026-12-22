@@ -73,9 +73,26 @@ export default function DesktopAnalytics({ analytics }) {
       plays: a.play_count, time: Math.round((a.total_time || 0) / 60),
     }));
 
-  const historyData = (analytics.play_history || []).map(h => ({
-    date: h.date, plays: h.plays, minutes: Math.round((h.total_time || 0) / 60),
-  }));
+  const historyByDate = new Map(
+    (analytics.play_history || []).map(h => [
+      h.date,
+      { plays: h.plays || 0, minutes: Math.round((h.total_time || 0) / 60) },
+    ])
+  );
+  const historyData = [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  for (let i = 29; i >= 0; i--) {
+    const d = new Date(today);
+    d.setDate(today.getDate() - i);
+    const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const entry = historyByDate.get(key);
+    historyData.push({
+      date: key,
+      plays: entry ? entry.plays : 0,
+      minutes: entry ? entry.minutes : 0,
+    });
+  }
 
   const ct = { text: '#b3b3b3', grid: 'rgba(255,255,255,0.1)', bar: '#1db954', bar2: '#1ed760', line: '#1db954' };
 
