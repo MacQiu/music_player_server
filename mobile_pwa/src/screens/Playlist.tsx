@@ -1,8 +1,8 @@
-import { useState, useEffect, useMemo, useCallback, type CSSProperties } from 'react';
+import { useState, useEffect, useLayoutEffect, useMemo, useCallback, useRef, type CSSProperties } from 'react';
 import {
   IoChevronBack, IoAddCircleOutline, IoPencilOutline, IoCheckmarkCircle, IoCheckmarkCircleOutline, IoTrashOutline, IoPlay,
   IoSearch, IoAdd, IoReorderThree, IoEllipsisHorizontal, IoCheckmark, IoList, IoDownload,
-  IoMusicalNotes, IoCreateOutline,
+  IoMusicalNotes, IoCreateOutline, IoCloseCircle,
 } from 'react-icons/io5';
 import {
   DndContext, closestCenter, PointerSensor, TouchSensor, useSensor, useSensors, type DragEndEvent,
@@ -21,7 +21,7 @@ import { useData } from '../contexts/DataContext';
 import { usePlayer } from '../contexts/PlayerContext';
 import { useNav } from '../navigation/Navigator';
 import {
-  removeSongFromPlaylist, addSongToPlaylist, reorderPlaylistSongs, updatePlaylist, deletePlaylist,
+  removeSongFromPlaylist, addSongToPlaylist, reorderPlaylistSongs, deletePlaylist,
 } from '../api/client';
 import { useMultiSelect } from '../hooks/useMultiSelect';
 import { usePress } from '../hooks/usePress';
@@ -100,7 +100,7 @@ function SortableSongRow({ song, imgVersion }: { song: Song; imgVersion: number 
 export default function PlaylistScreen({ id }: { id: string }) {
   const { back } = useNav();
   const {
-    songs, playlists, online, imgVersion, refreshPlaylists, loadPlaylist, downloadSongs, removeDownloads,
+    songs, playlists, online, imgVersion, refreshPlaylists, loadPlaylist, renamePlaylist, downloadSongs, removeDownloads,
   } = useData();
   const { playSong, addToQueue, currentSong, playing } = usePlayer();
   const activeState: PlayingIndicatorState = playing ? 'playing' : 'paused';
@@ -108,6 +108,14 @@ export default function PlaylistScreen({ id }: { id: string }) {
   const [loading, setLoading] = useState(true);
   const [showAddSongs, setShowAddSongs] = useState(false);
   const [addSearch, setAddSearch] = useState('');
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState('');
+  const [scrolledHeader, setScrolledHeader] = useState(false);
+  const modalBodyRef = useRef<HTMLDivElement | null>(null);
+  const findWrapRef = useRef<HTMLDivElement | null>(null);
+  const findInputRef = useRef<HTMLInputElement | null>(null);
+  const initializedScrollRef = useRef(false);
+  const FIND_BAR_H = 52;
   const [editingName, setEditingName] = useState(false);
   const [nameValue, setNameValue] = useState('');
   const [menuSong, setMenuSong] = useState<Song | null>(null);
@@ -140,11 +148,60 @@ export default function PlaylistScreen({ id }: { id: string }) {
     if (data) {
       setPlaylist(data);
       setNameValue(data.name);
+      if (online) refreshPlaylists();
     }
     setLoading(false);
-  }, [id, loadPlaylist]);
+  }, [id, loadPlaylist, online, refreshPlaylists]);
 
-  useEffect(() => { fetchPlaylist(); }, [fetchPlaylist]);
+  useEffect(() => {
+    initializedScrollRef.current = false;
+    fetchPlaylist();
+  }, [fetchPlaylist]);
+
+  // Live-refresh the open playlist whenever a background sync picks up server changes.
+  useEffect(() => {
+    const onSynced = () => {
+      if (editingName || editMode) return;
+      fetchPlaylist();
+    };
+    window.addEventListener('spectrum-synced', onSynced);
+    return () => window.removeEventListener('spectrum-synced', onSynced);
+  }, [fetchPlaylist, editingName, editMode]);
+
+  // Start scrolled just past the 52px search bar so it sits hidden behind the pinned
+  // top bar with zero gap above the cover, and reveals/hides smoothly with native scroll.
+  useLayoutEffect(() => {
+    if (loading || !playlist || initializedScrollRef.current) return;
+    const el = modalBodyRef.current;
+    if (!el) return;
+    const hideFindBar = () => {
+      el.scrollTop = FIND_BAR_H;
+      if (findWrapRef.current) {
+        findWrapRef.current.style.opacity = '0';
+        findWrapRef.current.style.pointerEvents = 'none';
+      }
+    };
+    hideFindBar();
+    const raf = requestAnimationFrame(hideFindBar);
+    initializedScrollRef.current = true;
+    return () => cancelAnimationFrame(raf);
+  }, [loading, playlist]);
+
+  useEffect(() => {
+    const el = modalBodyRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const st = el.scrollTop;
+      setScrolledHeader(st > 260);
+      const wrap = findWrapRef.current;
+      if (!wrap) return;
+      const ratio = Math.max(0, Math.min(1, 1 - st / FIND_BAR_H));
+      wrap.style.opacity = String(ratio);
+      wrap.style.pointerEvents = ratio > 0.25 ? 'auto' : 'none';
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, [loading]);
 
   const requireOnline = () => {
     if (online) return true;
@@ -242,11 +299,17 @@ export default function PlaylistScreen({ id }: { id: string }) {
   const handleRename = async () => {
     const name = nameValue.trim();
     setEditingName(false);
-    if (!name || !playlist || name === playlist.name) return;
-    if (!requireOnline()) { setNameValue(playlist.name); return; }
-    await updatePlaylist(id, name).catch(() => {});
+    if (!name || !playlist || name === playlist.name) {
+      if (playlist) setNameValue(playlist.name);
+      return;
+    }
     setPlaylist({ ...playlist, name });
-    refreshPlaylists();
+    const finalName = await renamePlaylist(id, name);
+    if (finalName && finalName !== name) {
+      setPlaylist(prev => (prev ? { ...prev, name: finalName } : prev));
+      setNameValue(finalName);
+    }
+    if (online) refreshPlaylists();
   };
 
   const handleDelete = () => {
@@ -286,6 +349,16 @@ export default function PlaylistScreen({ id }: { id: string }) {
     }
     return out;
   }, [plSongs]);
+  const filteredSongs = useMemo(() => {
+    const q = findQuery.trim().toLowerCase();
+    if (!q) return plSongs;
+    return plSongs.filter(s =>
+      s.title.toLowerCase().includes(q) ||
+      (s.artist || '').toLowerCase().includes(q) ||
+      (s.album || '').toLowerCase().includes(q),
+    );
+  }, [plSongs, findQuery]);
+
   const availableSongs = useMemo(() => {
     const inPlaylist = new Set(playlistSongIdList);
     const q = addSearch.toLowerCase();
@@ -314,7 +387,12 @@ export default function PlaylistScreen({ id }: { id: string }) {
 
   return (
     <>
-      <div className="modal-body">
+      <div className={`pl-top-bar ${scrolledHeader ? 'scrolled' : ''}`}>
+        <button className="icon-btn" onClick={back} aria-label="Back"><IoChevronBack size={24} /></button>
+        <div className="pl-top-bar__title ellipsis">{playlist.name}</div>
+      </div>
+      <div className="modal-body" ref={modalBodyRef}>
+        <div className="pl-scroll-inner">
         <div className="pl-hero-gradient">
           {isWrapped ? (
             <>
@@ -327,7 +405,19 @@ export default function PlaylistScreen({ id }: { id: string }) {
               <div className="pl-hero-scrim" />
             </>
           )}
-          {backBtn}
+          <div className="pl-find-wrap" ref={findWrapRef}>
+            <button
+              type="button"
+              className="pl-find-bar"
+              onClick={() => {
+                setFindOpen(true);
+                setTimeout(() => findInputRef.current?.focus(), 0);
+              }}
+            >
+              <IoSearch size={19} color="#ffffff" />
+              <span className="pl-find-placeholder">Find in playlist</span>
+            </button>
+          </div>
           <div className="pl-hero">
             <div className="pl-cover-wrap">
               <PlaylistCover
@@ -362,9 +452,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
                   {editMode ? <IoCheckmarkCircle size={16} /> : <IoPencilOutline size={16} />}
                   <span>{editMode ? 'Done' : 'Edit'}</span>
                 </button>
-                <button className={`pl-action-pill ${editingName ? 'active' : ''}`} onClick={() => {
-                  if (requireOnline()) setEditingName(true);
-                }}>
+                <button className={`pl-action-pill ${editingName ? 'active' : ''}`} onClick={() => setEditingName(true)}>
                   <IoCreateOutline size={16} />
                   <span>Name</span>
                 </button>
@@ -430,7 +518,7 @@ export default function PlaylistScreen({ id }: { id: string }) {
               </SortableContext>
             </DndContext>
           ) : (
-            plSongs.map((song, idx) => (
+            plSongs.map((song) => (
               <PlaylistSongRow key={song.id} song={song} imgVersion={imgVersion}
                 selectMode={multiSelect.selectionMode}
                 selected={multiSelect.isSelected(song.id)}
@@ -445,7 +533,61 @@ export default function PlaylistScreen({ id }: { id: string }) {
           )}
           {plSongs.length === 0 && <div className="muted center" style={{ marginTop: 20 }}>No songs in this playlist</div>}
         </div>
+        </div>
       </div>
+
+      {findOpen && (
+        <div className="pl-search-overlay">
+          <div className="pl-search-header">
+            <div className="pl-search-input-wrap">
+              <IoSearch size={18} color="rgba(255,255,255,0.85)" />
+              <input
+                ref={findInputRef}
+                autoFocus
+                placeholder="Find in playlist"
+                value={findQuery}
+                onChange={e => setFindQuery(e.target.value)}
+              />
+              {findQuery && (
+                <button
+                  type="button"
+                  className="pl-find-clear"
+                  onClick={() => { setFindQuery(''); findInputRef.current?.focus(); }}
+                  aria-label="Clear search"
+                >
+                  <IoCloseCircle size={18} />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              className="pl-search-cancel"
+              onClick={() => { setFindOpen(false); setFindQuery(''); }}
+            >
+              Cancel
+            </button>
+          </div>
+          <div className="pl-search-results">
+            {filteredSongs.map(song => (
+              <PlaylistSongRow
+                key={song.id}
+                song={song}
+                imgVersion={imgVersion}
+                selectMode={false}
+                selected={false}
+                isWrapped={isWrapped}
+                playingState={currentSong?.id === song.id ? activeState : null}
+                onPress={() => playSong(song, plSongs, { type: 'playlist', id })}
+                onMenu={() => setMenuSong(song)}
+              />
+            ))}
+            {plSongs.length === 0 && <div className="muted center" style={{ marginTop: 24 }}>No songs in this playlist</div>}
+            {plSongs.length > 0 && filteredSongs.length === 0 && (
+              <div className="muted center" style={{ marginTop: 24 }}>No matching songs</div>
+            )}
+          </div>
+        </div>
+      )}
 
       {multiSelect.selectionMode && !isWrapped && (
         <SelectionBar

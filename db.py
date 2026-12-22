@@ -62,9 +62,10 @@ CREATE TABLE IF NOT EXISTS playlogs (
 CREATE INDEX IF NOT EXISTS idx_playlogs_song ON playlogs(song_id);
 
 CREATE TABLE IF NOT EXISTS playlists (
-    id          TEXT PRIMARY KEY,
-    name        TEXT NOT NULL,
-    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    name_updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS playlist_songs (
@@ -354,6 +355,10 @@ def init_db() -> None:
             conn.execute("SELECT album_track_order FROM songs LIMIT 1")
         except sqlite3.OperationalError:
             conn.execute("ALTER TABLE songs ADD COLUMN album_track_order INTEGER")
+        try:
+            conn.execute("SELECT name_updated_at FROM playlists LIMIT 1")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE playlists ADD COLUMN name_updated_at TEXT")
         conn.commit()
 
 

@@ -52,10 +52,6 @@ export default function SyncScreen() {
     await refreshStorage();
   };
 
-  const lastSyncedLabel = lastSyncedAt
-    ? new Date(lastSyncedAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-    : null;
-
   const fetchSongsAction = async () => {
     setLoading(l => ({ ...l, fetch: true }));
     try {
@@ -131,7 +127,7 @@ export default function SyncScreen() {
                 {syncing
                   ? 'Syncing...'
                   : syncOk === true
-                    ? (lastSyncedLabel ? `Auto-synced \u00B7 ${lastSyncedLabel}` : 'Sync Complete')
+                    ? 'Sync Complete'
                     : syncOk === false
                       ? 'Sync Failed \u00B7 Tap to retry'
                       : 'Auto-syncs when online \u00B7 Tap to sync'}

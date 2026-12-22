@@ -157,6 +157,15 @@ export default function AnalyticsScreen() {
   useEffect(() => { fetchWrapped(wrappedYear); }, [wrappedYear, online, fetchWrapped]);
 
   useEffect(() => {
+    const onSynced = () => {
+      fetchWrapped(wrappedYear);
+      if (period !== 'all') fetchPeriod(period, periodKey);
+    };
+    window.addEventListener('spectrum-synced', onSynced);
+    return () => window.removeEventListener('spectrum-synced', onSynced);
+  }, [wrappedYear, period, periodKey, fetchWrapped, fetchPeriod]);
+
+  useEffect(() => {
     if (period === 'all') return;
     let cancelled = false;
     loadPeriodAnalytics(period, periodKey || undefined)

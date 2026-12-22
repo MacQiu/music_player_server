@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import {
-  getSongs, getAnalytics, getPlaylists, getArtists, ping, getPlaylist,
+  getSongs, getAnalytics, getPlaylists, getArtists, ping, getPlaylist, updatePlaylist,
   getWrappedAnalytics, getPeriodAnalytics, toggleDownload, getBaseUrl, syncLogs, setServerOnline,
 } from '../api/client';
 import { kvGet, kvSet, type PlaylogEntry } from '../storage/db';
@@ -36,6 +36,7 @@ interface DataActions {
   refreshAll: () => Promise<void>;
   checkOnline: () => Promise<boolean>;
   syncNow: () => Promise<boolean>;
+  renamePlaylist: (playlistId: string, name: string) => Promise<string>;
   setSongs: (songs: Song[]) => void;
   bumpImgVersion: () => void;
   loadPlaylist: (id: string) => Promise<PlaylistDetail | null>;
@@ -53,6 +54,8 @@ const CACHE_SONGS = 'mp_cached_songs';
 const CACHE_PLAYLISTS = 'mp_cached_playlists';
 const CACHE_ARTISTS = 'mp_cached_artists';
 const CACHE_ANALYTICS = 'mp_cached_analytics';
+const PENDING_PLAYLIST_RENAMES = 'mp_pending_playlist_renames';
+type PendingPlaylistRenames = Record<string, { name: string; updatedAt: string }>;
 const playlistKey = (id: string) => `mp_cached_playlist_${id}`;
 const wrappedKey = (year: number) => `mp_cached_wrapped_${year}`;
 const periodKeysCacheKey = (period: string) => `mp_cached_period_keys_${period}`;
@@ -80,6 +83,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [lastSyncedAt, setLastSyncedAt] = useState<number | null>(null);
   const syncPromiseRef = useRef<Promise<boolean> | null>(null);
   const lastAutoSyncRef = useRef<number>(0);
+  const lastServerVersionRef = useRef<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [imgVersion, setImgVersion] = useState(0);
   const [downloadVersion, setDownloadVersion] = useState(0);
@@ -93,9 +97,21 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     return subscribeDownloads(() => setDownloadVersion(v => v + 1));
   }, []);
 
-  // Track queued offline playlogs so analytics and play counts update live while offline.
+  const refreshAnalyticsRef = useRef<(forceRecs?: boolean) => Promise<void>>(async () => {});
+
+  // Track queued offline playlogs so analytics and play counts update live while offline,
+  // and immediately flush to the server when online so Desktop sees plays within seconds.
   useEffect(() => {
-    const reload = () => { getQueuedLogs().then(setQueuedLogs).catch(() => {}); };
+    const reload = () => {
+      getQueuedLogs().then(logs => {
+        setQueuedLogs(logs);
+        if (logs.length > 0 && onlineRef.current) {
+          flushAll()
+            .then(() => refreshAnalyticsRef.current(false))
+            .catch(() => {});
+        }
+      }).catch(() => {});
+    };
     reload();
     return subscribePlaylogs(reload);
   }, []);
@@ -250,6 +266,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     } catch { }
     finally { setAnalyticsLoading(false); }
   }, []);
+  refreshAnalyticsRef.current = refreshAnalytics;
 
   const refreshPlaylists = useCallback(async () => {
     if (!onlineRef.current) return;
@@ -283,14 +300,76 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists]);
 
-  const runSync = useCallback(async (): Promise<boolean> => {
+  const flushPendingPlaylistRenames = useCallback(async () => {
+    if (!onlineRef.current) return;
+    const pending = (await kvGet<PendingPlaylistRenames>(PENDING_PLAYLIST_RENAMES)) || {};
+    const entries = Object.entries(pending);
+    if (entries.length === 0) return;
+    const remaining: PendingPlaylistRenames = { ...pending };
+    for (const [pid, item] of entries) {
+      try {
+        await updatePlaylist(pid, item.name, item.updatedAt);
+        delete remaining[pid];
+      } catch {
+        // Keep queued for next sync attempt if network drops mid-flush.
+      }
+    }
+    await kvSet(PENDING_PLAYLIST_RENAMES, remaining);
+  }, []);
+
+  const renamePlaylist = useCallback(async (playlistId: string, rawName: string): Promise<string> => {
+    const name = rawName.trim();
+    if (!name) return '';
+    const updatedAt = new Date().toISOString();
+
+    // Optimistically update local playlist list & cached detail immediately (works offline).
+    setPlaylistsRaw(prev => {
+      const next = prev.map(p => (p.id === playlistId ? { ...p, name } : p));
+      kvSet(CACHE_PLAYLISTS, next);
+      return next;
+    });
+    const cachedDetail = await kvGet<PlaylistDetail>(playlistKey(playlistId));
+    if (cachedDetail) {
+      await kvSet(playlistKey(playlistId), { ...cachedDetail, name });
+    }
+
+    if (onlineRef.current) {
+      try {
+        const res = await updatePlaylist(playlistId, name, updatedAt);
+        const winningName = (res && typeof res.name === 'string') ? res.name : name;
+        if (winningName !== name) {
+          setPlaylistsRaw(prev => {
+            const next = prev.map(p => (p.id === playlistId ? { ...p, name: winningName } : p));
+            kvSet(CACHE_PLAYLISTS, next);
+            return next;
+          });
+          if (cachedDetail) {
+            await kvSet(playlistKey(playlistId), { ...cachedDetail, name: winningName });
+          }
+        }
+        return winningName;
+      } catch {
+        // Fall through to queue for later sync.
+      }
+    }
+
+    const pending = (await kvGet<PendingPlaylistRenames>(PENDING_PLAYLIST_RENAMES)) || {};
+    pending[playlistId] = { name, updatedAt };
+    await kvSet(PENDING_PLAYLIST_RENAMES, pending);
+    return name;
+  }, []);
+
+  const runSync = useCallback(async (forceTouchSync = false): Promise<boolean> => {
     if (syncPromiseRef.current) return syncPromiseRef.current;
     const p = (async () => {
       if (!onlineRef.current) return false;
       setSyncing(true);
       try {
-        await flushAll();
-        await syncLogs([]);
+        await flushPendingPlaylistRenames().catch(() => {});
+        await flushAll().catch(() => {});
+        if (forceTouchSync) {
+          await syncLogs([]).catch(() => {});
+        }
         await refreshAll();
         lastAutoSyncRef.current = Date.now();
         setLastSyncedAt(lastAutoSyncRef.current);
@@ -306,7 +385,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     })().finally(() => { syncPromiseRef.current = null; });
     syncPromiseRef.current = p;
     return p;
-  }, [refreshAll]);
+  }, [flushPendingPlaylistRenames, refreshAll]);
 
   const checkOnline = useCallback(async () => {
     if (!getBaseUrl()) {
@@ -316,19 +395,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
     try {
-      await ping();
+      const res: any = await ping();
       const justCameOnline = !onlineRef.current;
       onlineRef.current = true;
       setServerOnline(true);
       setOnline(true);
 
-      const stale = Date.now() - lastAutoSyncRef.current >= 60_000;
-      if (justCameOnline || stale) {
-        await runSync();
+      const ver = typeof res?.version === 'number' ? res.version : null;
+      const versionChanged = ver !== null && lastServerVersionRef.current !== null && ver !== lastServerVersionRef.current;
+      if (ver !== null) lastServerVersionRef.current = ver;
+
+      const staleMs = ver === null ? 10_000 : 60_000;
+      const stale = Date.now() - lastAutoSyncRef.current >= staleMs;
+      if (justCameOnline || versionChanged || stale) {
+        await runSync(justCameOnline);
       } else {
         const queued = await getQueuedLogs().catch(() => []);
         if (queued.length > 0) {
-          await runSync();
+          await runSync(false);
         }
       }
       return true;
@@ -346,7 +430,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       return false;
     }
     try {
-      await ping();
+      const res: any = await ping();
+      if (typeof res?.version === 'number') lastServerVersionRef.current = res.version;
       onlineRef.current = true;
       setServerOnline(true);
       setOnline(true);
@@ -357,12 +442,24 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       setSyncOk(false);
       return false;
     }
-    return runSync();
+    return runSync(true);
   }, [runSync]);
 
   useEffect(() => {
     checkOnline();
-    const id = setInterval(checkOnline, 15000);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+    const schedule = () => {
+      if (cancelled) return;
+      const interval = onlineRef.current && document.visibilityState === 'visible' ? 4000 : 12000;
+      timer = setTimeout(async () => {
+        if (!cancelled && document.visibilityState === 'visible') {
+          await checkOnline();
+        }
+        schedule();
+      }, interval);
+    };
+    schedule();
     const onVisible = async () => {
       if (document.visibilityState === 'hidden') {
         wasHiddenRef.current = true;
@@ -379,7 +476,8 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
     window.addEventListener('online', checkOnline as any);
     document.addEventListener('visibilitychange', onVisible);
     return () => {
-      clearInterval(id);
+      cancelled = true;
+      if (timer) clearTimeout(timer);
       window.removeEventListener('online', checkOnline as any);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -390,6 +488,20 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
       try {
         const data = await getPlaylist(id);
         kvSet(playlistKey(id), data);
+        if (data?.id && typeof data?.name === 'string') {
+          setPlaylistsRaw(prev => {
+            const idx = prev.findIndex(p => p.id === data.id);
+            if (idx < 0) return prev;
+            const cur = prev[idx];
+            const nextSongs = Array.isArray(data.songs) ? data.songs : null;
+            const nextCount = nextSongs ? nextSongs.length : cur.song_count;
+            const nextIds = nextSongs ? nextSongs.map((s: any) => s.id) : cur.song_ids;
+            const next = [...prev];
+            next[idx] = { ...cur, name: data.name, song_count: nextCount, song_ids: nextIds };
+            kvSet(CACHE_PLAYLISTS, next);
+            return next;
+          });
+        }
         return data;
       } catch { }
     }
@@ -461,7 +573,7 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
 
   const value: DataContextType = {
     songs, analytics, analyticsLoading, playlists, artists, online, syncing, syncOk, lastSyncedAt, error, imgVersion, downloadProgress, queuedLogs,
-    refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists, refreshAll, checkOnline, syncNow,
+    refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists, refreshAll, checkOnline, syncNow, renamePlaylist,
     setSongs, bumpImgVersion, loadPlaylist, loadWrapped, loadPeriodAnalytics, downloadSongs, removeDownloads,
   };
 
