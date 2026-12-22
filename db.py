@@ -62,9 +62,10 @@ CREATE TABLE IF NOT EXISTS playlogs (
 CREATE INDEX IF NOT EXISTS idx_playlogs_song ON playlogs(song_id);
 
 CREATE TABLE IF NOT EXISTS playlists (
-    id          TEXT PRIMARY KEY,
-    name        TEXT NOT NULL,
-    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    id              TEXT PRIMARY KEY,
+    name            TEXT NOT NULL,
+    created_at      TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    name_updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS playlist_songs (
@@ -354,6 +355,10 @@ def init_db() -> None:
             conn.execute("SELECT album_track_order FROM songs LIMIT 1")
         except sqlite3.OperationalError:
             conn.execute("ALTER TABLE songs ADD COLUMN album_track_order INTEGER")
+        try:
+            conn.execute("SELECT name_updated_at FROM playlists LIMIT 1")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE playlists ADD COLUMN name_updated_at TEXT")
         conn.commit()
 
 
@@ -448,7 +453,7 @@ def _stats_between(conn: sqlite3.Connection, start_date: str, end_date: str) -> 
                COALESCE(SUM(p.duration), 0) AS total_time
         FROM playlogs p
         JOIN songs s ON s.id = p.song_id
-        WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
+        WHERE DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ?
         GROUP BY s.id
         ORDER BY play_count DESC
         LIMIT 10
@@ -462,7 +467,7 @@ def _stats_between(conn: sqlite3.Connection, start_date: str, end_date: str) -> 
                COALESCE(SUM(p.duration), 0) AS total_time
         FROM playlogs p
         JOIN songs s ON s.id = p.song_id
-        WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
+        WHERE DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ?
           AND s.artist IS NOT NULL AND s.artist <> ''
         GROUP BY s.artist
         ORDER BY total_time DESC, play_count DESC
@@ -475,7 +480,7 @@ def _stats_between(conn: sqlite3.Connection, start_date: str, end_date: str) -> 
         SELECT COUNT(*) AS total_plays,
                COALESCE(SUM(duration), 0) AS total_listening_time
         FROM playlogs
-        WHERE DATE(timestamp) >= ? AND DATE(timestamp) <= ?
+        WHERE DATE(timestamp, 'localtime') >= ? AND DATE(timestamp, 'localtime') <= ?
         """,
         (start_date, end_date),
     ).fetchone()
@@ -587,7 +592,7 @@ def generate_wrapped_playlist(conn: sqlite3.Connection, year: int) -> dict | Non
         """
         SELECT s.id, COUNT(*) AS play_count
         FROM playlogs p JOIN songs s ON s.id = p.song_id
-        WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
+        WHERE DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ?
         GROUP BY s.id
         ORDER BY play_count DESC
         """,

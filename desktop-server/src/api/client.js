@@ -1,7 +1,7 @@
 const BASE = '/api';
 
 async function request(method, path, { body, isFormData } = {}) {
-  const opts = { method };
+  const opts = { method, cache: 'no-store' };
 
   if (body && isFormData) {
     opts.body = body;

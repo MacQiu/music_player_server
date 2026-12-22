@@ -62,7 +62,9 @@ function logMatchesPeriod(ts: string, period: 'week' | 'month' | 'year', key: st
 
 function logMatchesWrapped(ts: string, year: number): boolean {
   if (!ts) return false;
-  const day = ts.slice(0, 10);
+  const d = new Date(ts);
+  if (isNaN(d.getTime())) return false;
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   return day >= `${year - 1}-12-01` && day <= `${year}-11-30`;
 }
 
@@ -153,6 +155,15 @@ export default function AnalyticsScreen() {
   }, [refreshAnalytics, fetchWrapped, wrappedYear, period, periodKey, fetchPeriod]);
 
   useEffect(() => { fetchWrapped(wrappedYear); }, [wrappedYear, online, fetchWrapped]);
+
+  useEffect(() => {
+    const onSynced = () => {
+      fetchWrapped(wrappedYear);
+      if (period !== 'all') fetchPeriod(period, periodKey);
+    };
+    window.addEventListener('spectrum-synced', onSynced);
+    return () => window.removeEventListener('spectrum-synced', onSynced);
+  }, [wrappedYear, period, periodKey, fetchWrapped, fetchPeriod]);
 
   useEffect(() => {
     if (period === 'all') return;

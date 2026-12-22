@@ -12,14 +12,21 @@ export default function DesktopAnalytics({ analytics }) {
   const [periodKey, setPeriodKey] = useState('');
   const [periodData, setPeriodData] = useState(null);
   const [periodKeys, setPeriodKeys] = useState([]);
+  const [syncTick, setSyncTick] = useState(0);
 
   useEffect(() => {
-    setWrappedLoading(true);
+    const onServerUpdated = () => setSyncTick(t => t + 1);
+    window.addEventListener('spectrum:server-updated', onServerUpdated);
+    return () => window.removeEventListener('spectrum:server-updated', onServerUpdated);
+  }, []);
+
+  useEffect(() => {
+    if (syncTick === 0) setWrappedLoading(true);
     getWrappedAnalytics(wrappedYear)
       .then(data => setWrapped(data))
       .catch(() => setWrapped(null))
       .finally(() => setWrappedLoading(false));
-  }, [wrappedYear]);
+  }, [wrappedYear, syncTick]);
 
   useEffect(() => {
     if (period === 'all') return;
@@ -33,7 +40,7 @@ export default function DesktopAnalytics({ analytics }) {
       })
       .catch(() => { if (!cancelled) setPeriodData(null); });
     return () => { cancelled = true; };
-  }, [period, periodKey]);
+  }, [period, periodKey, syncTick]);
 
   if (!analytics) return <div className="dpage"><p className="muted">Loading analytics...</p></div>;
 

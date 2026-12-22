@@ -114,13 +114,13 @@ function ModalLayer({ entry, index, tabHidden = false }: { entry: StackEntry; in
     };
 
     const onStart = (e: TouchEvent) => {
-      if (layer.querySelector('.edit-banner, .sheet-backdrop, .edit-actions')) return;
+      if (layer.querySelector('.edit-banner, .sheet-backdrop, .edit-actions, .pl-search-overlay')) return;
       const target = e.target as Element;
       if (target.closest('.selection-bar, .drag-handle, input, textarea')) return;
       startY = e.touches[0].clientY;
       startX = e.touches[0].clientX;
       // Only allow swipe-down if the gesture begins on the header or while scrolled to the very top.
-      startedOnHeader = !!target.closest('.modal-header');
+      startedOnHeader = !!target.closest('.modal-header, .header-bar, .pl-top-bar');
       canSwipeDown = startedOnHeader || atTop();
       inHorizScroll = !!target.closest('.album-row, .set-tabs, .controls-left') && startX >= 36;
       tracking = true;

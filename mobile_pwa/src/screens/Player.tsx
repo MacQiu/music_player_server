@@ -211,6 +211,7 @@ export default function PlayerScreen() {
   };
 
   // ---- Swipe down to dismiss, swipe left/right for next/previous ----
+  const playerRef = useRef<HTMLDivElement | null>(null);
   const dragStart = useRef<{ x: number; y: number } | null>(null);
   const dragAxis = useRef<'x' | 'y' | null>(null);
   const snapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -219,6 +220,39 @@ export default function PlayerScreen() {
   const [snapping, setSnapping] = useState(false);
 
   useEffect(() => () => { if (snapTimer.current) clearTimeout(snapTimer.current); }, []);
+
+  // Prevent iOS/browser native left-edge swipe-right from closing the Player overlay;
+  // horizontal swipes on Player are strictly for switching songs.
+  useEffect(() => {
+    const el = playerRef.current;
+    if (!el) return;
+    let startX = 0;
+    let startY = 0;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const t = e.touches[0];
+      startX = t.clientX;
+      startY = t.clientY;
+      const target = e.target as HTMLElement | null;
+      if (startX < 40 && !target?.closest('button, input, .scrubber')) {
+        if (e.cancelable) e.preventDefault();
+      }
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (e.touches.length !== 1) return;
+      const dx = Math.abs(e.touches[0].clientX - startX);
+      const dy = Math.abs(e.touches[0].clientY - startY);
+      if (dx > dy && e.cancelable) {
+        e.preventDefault();
+      }
+    };
+    el.addEventListener('touchstart', onTouchStart, { passive: false });
+    el.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+    };
+  }, []);
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (menuOpen || playlistSong || editSong || snapping) return;
@@ -303,6 +337,7 @@ export default function PlayerScreen() {
 
   return (
     <div
+      ref={playerRef}
       className="player"
       style={{
         transform: dragY ? `translateY(${dragY}px)` : undefined,

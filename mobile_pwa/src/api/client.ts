@@ -52,14 +52,15 @@ function withTokenParam(url: string): string {
   return `${url}${sep}token=${encodeURIComponent(_apiToken)}`;
 }
 
-async function request(method: string, path: string, opts?: { body?: any; isFormData?: boolean }) {
+async function request(method: string, path: string, opts?: { body?: any; isFormData?: boolean; timeoutMs?: number }) {
   if (!_baseUrl) throw new Error('Server not configured');
   const controller = new AbortController();
-  // Uploads can be large; everything else should fail fast when the server is unreachable.
-  const timeout = setTimeout(() => controller.abort(), opts?.isFormData ? 120000 : 3000);
+  // Keep /ping fast so offline detection is snappy; allow longer for data/sync endpoints.
+  const ms = opts?.timeoutMs ?? (opts?.isFormData ? 120000 : 10000);
+  const timeout = setTimeout(() => controller.abort(), ms);
 
   const headers: Record<string, string> = { ...getAuthHeaders() };
-  const fetchOpts: RequestInit = { method, signal: controller.signal, headers };
+  const fetchOpts: RequestInit = { method, signal: controller.signal, headers, cache: 'no-store' };
 
   if (opts?.body && opts.isFormData) {
     fetchOpts.body = opts.body;
@@ -85,7 +86,7 @@ async function request(method: string, path: string, opts?: { body?: any; isForm
 // ---- Core ----
 
 export async function ping() {
-  return request('GET', '/ping');
+  return request('GET', '/ping', { timeoutMs: 3000 });
 }
 
 export async function getSongs() {
@@ -183,8 +184,10 @@ export async function getPlaylist(playlistId: string) {
   return request('GET', `/playlists/${playlistId}`);
 }
 
-export async function updatePlaylist(playlistId: string, name: string) {
-  return request('PUT', `/playlists/${playlistId}`, { body: { name } });
+export async function updatePlaylist(playlistId: string, name: string, updatedAt?: string) {
+  return request('PUT', `/playlists/${playlistId}`, {
+    body: updatedAt ? { name, updated_at: updatedAt } : { name },
+  });
 }
 
 export async function deletePlaylist(playlistId: string) {

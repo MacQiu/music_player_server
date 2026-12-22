@@ -37,11 +37,24 @@ export default function PlaylistView({
       const data = await getPlaylist(playlistId);
       setPlaylist(data);
       setNameValue(data.name);
+      const existing = playlists.find(p => p.id === playlistId);
+      if (existing && (existing.name !== data.name || existing.song_count !== (data.songs?.length ?? existing.song_count))) {
+        refreshPlaylists?.();
+      }
     } catch { /* ignore */ }
     finally { setLoading(false); }
   };
 
   useEffect(() => { setLoading(true); fetchPlaylist(); }, [playlistId]);
+
+  useEffect(() => {
+    const onServerUpdated = () => {
+      if (editingName || pvDragIdx !== null) return;
+      fetchPlaylist();
+    };
+    window.addEventListener('spectrum:server-updated', onServerUpdated);
+    return () => window.removeEventListener('spectrum:server-updated', onServerUpdated);
+  }, [playlistId, editingName, pvDragIdx]);
 
   useEffect(() => {
     const el = containerRef.current?.closest('.desktop__main');

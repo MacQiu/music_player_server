@@ -84,24 +84,42 @@ export default function App() {
     try { const data = await getArtists(); setArtists(data); } catch { }
   }, []);
 
-  const checkOnline = useCallback(async () => {
-    try { await ping(); setOnline(true); } catch { setOnline(false); }
-  }, []);
+  const lastVersionRef = useRef(null);
+  const lastRefreshRef = useRef(0);
 
   const refreshAll = useCallback(() => {
+    lastRefreshRef.current = Date.now();
     refreshSongs();
     refreshAnalytics();
     refreshPlaylists();
     refreshArtists();
+    window.dispatchEvent(new Event('spectrum:server-updated'));
   }, [refreshSongs, refreshAnalytics, refreshPlaylists, refreshArtists]);
+
+  const checkOnline = useCallback(async () => {
+    try {
+      const res = await ping();
+      setOnline(true);
+      const ver = typeof res?.version === 'number' ? res.version : null;
+      if (ver !== null && lastVersionRef.current !== null && ver !== lastVersionRef.current) {
+        lastVersionRef.current = ver;
+        refreshAll();
+      } else if (ver !== null && lastVersionRef.current === null) {
+        lastVersionRef.current = ver;
+      } else if (ver === null && Date.now() - lastRefreshRef.current >= 5000) {
+        refreshAll();
+      }
+    } catch {
+      setOnline(false);
+    }
+  }, [refreshAll]);
 
   useEffect(() => {
     checkOnline();
     refreshAll();
-    const pingId = setInterval(checkOnline, 15000);
-    const refreshId = setInterval(() => {
-      if (document.visibilityState === 'visible') refreshAll();
-    }, 30000);
+    const pingId = setInterval(() => {
+      if (document.visibilityState === 'visible') checkOnline();
+    }, 3000);
     const onFocus = () => {
       checkOnline();
       refreshAll();
@@ -117,7 +135,6 @@ export default function App() {
     window.addEventListener('spectrum:reopen-from-tray', onReopenFromTray);
     return () => {
       clearInterval(pingId);
-      clearInterval(refreshId);
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('spectrum:reopen-from-tray', onReopenFromTray);

@@ -310,19 +310,28 @@ def create_app() -> Flask:
             return jsonify({"error": "unauthorized"}), 401
         return None
 
+    data_version = [1]
+
     @app.after_request
     def _log_request(response):
+        if (
+            request.method in ("POST", "PUT", "PATCH", "DELETE")
+            and 200 <= response.status_code < 300
+            and not getattr(g, "skip_version_bump", False)
+        ):
+            data_version[0] += 1
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         elapsed_ms = (time.perf_counter() - getattr(g, "_start", time.perf_counter())) * 1000
-        app.logger.info(
-            "%s %s -> %s (%.1f ms)",
-            request.method,
-            request.path,
-            response.status_code,
-            elapsed_ms,
-        )
+        if request.path != "/ping":
+            app.logger.info(
+                "%s %s -> %s (%.1f ms)",
+                request.method,
+                request.path,
+                response.status_code,
+                elapsed_ms,
+            )
         return response
 
     # ----- Error handlers -------------------------------------------------
@@ -342,7 +351,11 @@ def create_app() -> Flask:
 
     @app.get("/ping")
     def ping():
-        return jsonify({"status": "ok", "time": datetime.now(timezone.utc).isoformat()})
+        return jsonify({
+            "status": "ok",
+            "time": datetime.now(timezone.utc).isoformat(),
+            "version": data_version[0],
+        })
 
     @app.get("/songs")
     def list_songs():
@@ -1187,7 +1200,7 @@ def create_app() -> Flask:
                     "COALESCE(SUM(p.duration), 0) AS total_time "
                     "FROM playlist_songs ps JOIN songs s ON s.id = ps.song_id "
                     "LEFT JOIN playlogs p ON p.song_id = s.id "
-                    "AND DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ? "
+                    "AND DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ? "
                     "WHERE ps.playlist_id = ? "
                     "GROUP BY s.id ORDER BY ps.position",
                     (start_date, end_date, playlist_id),
@@ -1211,6 +1224,17 @@ def create_app() -> Flask:
             "is_wrapped": is_wrapped, "songs": song_list,
         })
 
+    def _parse_iso_utc(value: Any) -> datetime | None:
+        if not value or not isinstance(value, str):
+            return None
+        try:
+            dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.astimezone(timezone.utc)
+        except ValueError:
+            return None
+
     @app.put("/playlists/<playlist_id>")
     def update_playlist(playlist_id: str):
         body = request.get_json(silent=True) or {}
@@ -1219,14 +1243,31 @@ def create_app() -> Flask:
             return jsonify({"error": "name is required"}), 400
         if db.is_wrapped_playlist_name(name):
             return jsonify({"error": "wrapped playlists can only be generated on the server"}), 403
+        incoming_dt = _parse_iso_utc(body.get("updated_at")) or datetime.now(timezone.utc)
+        incoming_iso = incoming_dt.isoformat()
         with db.get_conn() as conn:
-            row = conn.execute("SELECT name FROM playlists WHERE id = ?", (playlist_id,)).fetchone()
+            row = conn.execute(
+                "SELECT name, name_updated_at FROM playlists WHERE id = ?",
+                (playlist_id,),
+            ).fetchone()
             if not row:
                 return jsonify({"error": "playlist not found"}), 404
             if db.is_wrapped_playlist_name(row["name"]):
                 return jsonify({"error": "wrapped playlists are read-only"}), 403
-            conn.execute("UPDATE playlists SET name = ? WHERE id = ?", (name, playlist_id))
-        return jsonify({"ok": True})
+            existing_dt = _parse_iso_utc(row["name_updated_at"])
+            if existing_dt is not None and incoming_dt < existing_dt:
+                g.skip_version_bump = True
+                return jsonify({
+                    "ok": True,
+                    "applied": False,
+                    "name": row["name"],
+                    "name_updated_at": row["name_updated_at"],
+                })
+            conn.execute(
+                "UPDATE playlists SET name = ?, name_updated_at = ? WHERE id = ?",
+                (name, incoming_iso, playlist_id),
+            )
+        return jsonify({"ok": True, "applied": True, "name": name, "name_updated_at": incoming_iso})
 
     def _is_dev_request(body: Dict[str, Any] | None = None) -> bool:
         if request.args.get("dev") in ("1", "true", "yes"):
@@ -1353,6 +1394,8 @@ def create_app() -> Flask:
             inserted = db.insert_playlog_and_update_analytics(
                 conn, entry["id"], entry["song_id"], entry["duration"], entry["timestamp"]
             )
+            if not inserted:
+                g.skip_version_bump = True
             db.refresh_period_snapshots(conn)
 
         return jsonify({"ok": True, "id": entry["id"], "inserted": inserted})
@@ -1403,6 +1446,8 @@ def create_app() -> Flask:
             db.refresh_period_snapshots(conn)
             db.maybe_generate_wrapped(conn)
 
+        if inserted == 0:
+            g.skip_version_bump = True
         return jsonify({"inserted": inserted, "skipped": skipped, "errors": errors})
 
     # =====================================================================
@@ -1457,11 +1502,11 @@ def create_app() -> Flask:
 
             play_history = conn.execute(
                 """
-                SELECT DATE(timestamp) AS date, COUNT(*) AS plays,
+                SELECT DATE(timestamp, 'localtime') AS date, COUNT(*) AS plays,
                        SUM(duration) AS total_time
                 FROM playlogs
-                WHERE timestamp >= DATE('now', '-30 days')
-                GROUP BY DATE(timestamp)
+                WHERE DATE(timestamp, 'localtime') >= DATE('now', 'localtime', '-30 days')
+                GROUP BY DATE(timestamp, 'localtime')
                 ORDER BY date
                 """
             ).fetchall()
@@ -1510,7 +1555,7 @@ def create_app() -> Flask:
                 SELECT s.id, s.title, s.artist, s.cover_path,
                        COUNT(*) AS play_count, SUM(p.duration) AS total_time
                 FROM playlogs p JOIN songs s ON s.id = p.song_id
-                WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
+                WHERE DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ?
                 GROUP BY s.id
                 ORDER BY play_count DESC
                 LIMIT 10
@@ -1523,7 +1568,7 @@ def create_app() -> Flask:
                 SELECT s.artist,
                        COUNT(*) AS play_count, SUM(p.duration) AS total_time
                 FROM playlogs p JOIN songs s ON s.id = p.song_id
-                WHERE DATE(p.timestamp) >= ? AND DATE(p.timestamp) <= ?
+                WHERE DATE(p.timestamp, 'localtime') >= ? AND DATE(p.timestamp, 'localtime') <= ?
                       AND s.artist IS NOT NULL AND s.artist <> ''
                 GROUP BY s.artist
                 ORDER BY total_time DESC, play_count DESC
@@ -1537,7 +1582,7 @@ def create_app() -> Flask:
                 SELECT COUNT(*) AS total_plays,
                        COALESCE(SUM(duration), 0) AS total_listening_time
                 FROM playlogs
-                WHERE DATE(timestamp) >= ? AND DATE(timestamp) <= ?
+                WHERE DATE(timestamp, 'localtime') >= ? AND DATE(timestamp, 'localtime') <= ?
                 """,
                 (start_date, end_date),
             ).fetchone()
@@ -1977,8 +2022,8 @@ def create_app() -> Flask:
             year = datetime.now().year
         count = min(int(body.get("count", 200)), 5000)
 
-        start_dt = datetime(year - 1, 12, 1)
-        end_dt = datetime(year, 11, 30, 23, 59, 59)
+        start_dt = datetime(year - 1, 12, 1).astimezone().astimezone(timezone.utc)
+        end_dt = datetime(year, 11, 30, 23, 59, 59).astimezone().astimezone(timezone.utc)
         span_seconds = int((end_dt - start_dt).total_seconds())
 
         with db.get_conn() as conn:
@@ -2016,7 +2061,7 @@ def create_app() -> Flask:
 
         with db.get_conn() as conn:
             result = conn.execute(
-                "DELETE FROM playlogs WHERE DATE(timestamp) >= ? AND DATE(timestamp) <= ?",
+                "DELETE FROM playlogs WHERE DATE(timestamp, 'localtime') >= ? AND DATE(timestamp, 'localtime') <= ?",
                 (start_date, end_date),
             )
             deleted = result.rowcount
